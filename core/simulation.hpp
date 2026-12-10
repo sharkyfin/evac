@@ -1,43 +1,36 @@
 #pragma once
 #include "movement.hpp"
+#include "navigation.hpp"
+#include "scenario.hpp"
 
 namespace evac {
-enum class EventType {
-    Alarm,
-    Block,
-    Unblock,
-    CloseExit,
-    OpenExit,
-    Ignite,
-    Spread,
-    Smoke,
-    Arrival,
-    Departure
-};
-struct Event {
-    int tick{};
-    EventType type{};
-    VertexId target;
-};
 class Simulation {
-    const Building& building;
+    Building building;
     Config config;
     Strategy strategy;
     WorldState world;
     DynamicArray<Agent> people;
-    DynamicArray<Event> events;
+    EventSchedule events;
     DynamicArray<Intent> intents;
     DynamicArray<int> claimCount;
-    int clock{}, eventCursor{}, evacuated{};
+    int clock{}, evacuated{};
     Counters stats;
+    SearchWorkspace search;
+    std::optional<Error> fault;
     void evacuate(Agent&);
-    void apply(Event);
-    Status prepare();
+    Status apply(Event);
+    Status applyEvents();
+    void serviceExits();
+    Status collectIntents();
+    void countClaims();
+    Status prepare(const Scenario&);
+    Status tickOnce();
     Simulation(const Building& b, Config c, Strategy s) : building(b), config(c), strategy(s) {}
 
 public:
-    // Топология принадлежит вызывающей сессии и живёт дольше обоих прогонов.
-    static Result<Simulation> create(const Building&, Config, Strategy);
+    // Прогон владеет дескриптором общей неизменяемой топологии.
+    [[nodiscard]] static Result<Simulation> create(const Scenario&, Strategy);
+    [[nodiscard]] static Result<Simulation> create(const Building&, Config, Strategy);
     [[nodiscard]] Status step();
     // Для парного ввода резервируем место в обоих прогонах до фиксации события.
     [[nodiscard]] Status prepareEvent(Event);
@@ -45,7 +38,7 @@ public:
     bool finished() const { return clock >= config.limit || evacuated == people.GetSize(); }
     int tick() const { return clock; }
     int rescued() const { return evacuated; }
-    const auto& script() const { return events; }
+    const auto& script() const { return events.entries(); }
     const auto& agents() const { return people; }
     const auto& state() const { return world; }
     const auto& counters() const { return stats; }

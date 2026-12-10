@@ -1,11 +1,11 @@
 #pragma once
 
-#include <expected>
+#include "core/Result.hpp"
 
 template <class T>
 class IEnumerator {
 public:
     virtual ~IEnumerator() = default;
-    virtual std::expected<void, const char*> MoveNext() = 0;
-    virtual std::expected<const T*, const char*> CurrentRef() const = 0;
+    [[nodiscard]] virtual Result<bool> MoveNext() = 0;
+    virtual Result<const T*> CurrentRef() const = 0;
 };

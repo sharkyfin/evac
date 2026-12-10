@@ -1,0 +1,77 @@
+#include "experiment.hpp"
+#include <sstream>
+#include <ctime>
+
+namespace evac {
+std::string csvHeader() {
+    return "map,seed,strategy,initial_count,employees,visitors,strangers,selfish_percent,vision_m,fov_deg,"
+           "events,V,E,limit_s,tick,evacuated,complete,total_evac_time_if_complete,mean_time_evacuated,wait_"
+           "ticks,conflicts,push_attempts,pushes,replans,bfs,dijkstra,settled,walk_cost_m,cpu_time_ms,alarm_"
+           "tick,capacity,employee_percent,visitor_percent,speed_percent,max_claims,mean_claims,model_"
+           "version,actual_alarm_tick,event_script,remaining,bfs_visited,search_cpu_ms\n";
+}
+static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
+    const auto& c = s.settings();
+    const auto& g = s.layout().graph();
+    auto n = s.counters();
+    const char* maps[] = {"Hospital", "Bunker", "Evolution"};
+    std::ostringstream o;
+    o << maps[int(c.map)] << ',' << c.seed << ','
+      << s.policy().name << ',' << c.people << ',' << m.employees
+      << ',' << m.visitors << ',' << c.people - m.employees - m.visitors << ',' << c.selfish << ','
+      << c.vision << ',' << c.fov << ',' << c.hazards << ',' << g.VertexCount() << ',' << g.EdgeCount() << ','
+      << .1 * c.limit << ',' << s.tick() << ',' << m.evacuated << ',' << !m.active << ',';
+    if (!m.active)
+        o << m.last * .1;
+    o << ',';
+    if (m.evacuated)
+        o << m.mean;
+    o << ',' << m.totalWait << ',' << n.conflicts << ',' << n.attempts << ',' << n.pushes << ',' << n.replans
+      << ',' << n.bfs << ',' << n.dijkstra << ',' << n.settled << ',' << m.distance << ',' << ms << ','
+      << c.alarmTick << ',' << c.capacity << ',' << c.employees << ',' << c.visitors << ',' << c.speedPercent
+      << ',' << n.peakClaims << ',' << (n.claimedCells ? double(n.claims) / n.claimedCells : 0.) << ",4,";
+    if (s.state().alarm)
+        o << s.state().alarmAt;
+    o << ',';
+    for (int i = 0; i < s.script().GetSize(); ++i) {
+        auto e = s.script()[i];
+        if (i)
+            o << '|';
+        o << e.tick << ':' << int(e.type) << ':' << e.target.Index();
+        if (e.type == EventType::Spread && e.waves != 1) o << ':' << int(e.waves);
+    }
+    o << ',' << m.active << ',' << n.expanded << ',';
+    if (c.profileSearch) o << n.searchMs;
+    o << '\n';
+    return o.str();
+}
+std::string csvRow(const Simulation& s, double ms) {
+    return csvRow(s, ms, measure(s));
+}
+
+Result<RunResult> runExperiment(const Scenario& scenario, Strategy strategy, std::ostream* roster) {
+    auto sim = Simulation::create(scenario, strategy);
+    if (!sim) return std::unexpected(sim.error());
+    auto begin = std::clock();
+    while (!sim->finished())
+        if (auto step = sim->step(); !step)
+            return std::unexpected(step.error());
+    double ms = 1000. * (std::clock() - begin) / CLOCKS_PER_SEC;
+    if (roster)
+        for (int i = 0; i < sim->agents().GetSize(); ++i) {
+            const auto& start = scenario.population()[i];
+            const auto& traits = start.traits;
+            const int evacuationTick = sim->agents()[i].metrics.evacuationTick;
+            *roster << strategy.name << ',' << i << ',' << start.at.Index() << ',' << start.heading << ','
+                    << int(traits.familiarity) << ',' << traits.model << ',' << traits.speed << ','
+                    << traits.selfishness << ',' << traits.radius << ',' << traits.angle << ',';
+            if (evacuationTick >= 0)
+                *roster << evacuationTick;
+            *roster << '\n';
+        }
+    if (roster && !*roster)
+        return Fail(ErrorCode::Io, "Ошибка записи профилей.");
+    const auto metrics = measure(*sim);
+    return RunResult{metrics, csvRow(*sim, ms, metrics), ms};
+}
+} // namespace evac

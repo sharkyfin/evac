@@ -12,30 +12,31 @@ private:
 
     void Down(int index);
 
-    std::expected<void, const char*> EraseAt(int index);
+    Status EraseAt(int index);
 
 public:
     BinaryHeap(Compare compare = Compare());
 
-    static std::expected<BinaryHeap, const char*> From(const ICollectible<T>& source, Compare compare = Compare());
+    static Result<BinaryHeap> From(const ICollectible<T>& source, Compare compare = Compare());
 
     int GetCount() const override;
     const Compare& GetCompare() const noexcept;
+    void Reset() noexcept { values.Reset(); }
     void Clear();
 
-    std::expected<void, const char*> Add(T value);
+    Status Add(T value);
 
-    std::expected<const T*, const char*> Peek() const;
+    Result<const T*> Peek() const;
 
-    std::expected<T, const char*> Pop();
+    Result<T> Pop();
 
     bool Contains(const T& value) const;
 
-    std::expected<void, const char*> Remove(const T& value);
+    Status Remove(const T& value);
 
     bool IsValid() const;
 
-    std::expected<UniquePtr<IEnumerator<T>>, const char*> GetEnumerator() const override;
+    Result<UniquePtr<IEnumerator<T>>> GetEnumerator() const override;
 };
 
 #include "BinaryHeap.tpp"

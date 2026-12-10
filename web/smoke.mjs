@@ -5,7 +5,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-const out = fileURLToPath(new URL('../docs/screenshots/', import.meta.url));
+const out = process.env.EVAC_SCREENSHOTS || fileURLToPath(new URL('../docs/screenshots/', import.meta.url));
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({
   ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' }),
@@ -121,8 +121,14 @@ try {
         check(session.play(true));
         check(session.event(0, 0));
       }
+      const original = check(a.snapshot(0));
+      if (!(original.people instanceof Float64Array) || original.people.length !== 10 * original.peopleStride)
+        throw Error('Неверный формат снимка.');
+      const saved = Array.from(original.people);
       check(a.step(100));
       for (let i = 0; i < 20; i++) check(b.step(5));
+      if (JSON.stringify(original.people) !== JSON.stringify(new Float64Array(saved)))
+        throw Error('Следующий такт изменил уже полученный снимок.');
       return [0, 1].every(
         (mode) => JSON.stringify(check(a.snapshot(mode))) === JSON.stringify(check(b.snapshot(mode))),
       );

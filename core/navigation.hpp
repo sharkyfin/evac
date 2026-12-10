@@ -1,0 +1,95 @@
+#pragma once
+
+#include "agent.hpp"
+#include "algorithms/ShortestPath.hpp"
+#include "algorithms/Traversal.hpp"
+#include <ctime>
+#include <variant>
+
+namespace evac {
+// Маршрутизатор видит лишь подтверждённые вершины и рёбра.
+class KnownGraph {
+    const GridGraph& graph() const { return memory.layout->graph(); }
+    const Knowledge& memory;
+    int tick;
+
+public:
+    KnownGraph(const Knowledge& k, int t = 0) : memory(k), tick(t) {}
+    [[nodiscard]] Result<const Point*> point(VertexId v) const {
+        if (!memory.knows(v)) return Fail(ErrorCode::NotFound, "Неизвестная вершина.");
+        return graph().VertexData(v);
+    }
+    int VertexCount() const { return memory.vertexCount(); }
+    int EdgeCount() const { return memory.links; }
+    [[nodiscard]] Result<const int*> EdgeData(EdgeId e) const {
+        if (!memory.knows(e)) return Fail(ErrorCode::NotFound, "Неизвестное ребро.");
+        return graph().EdgeData(e);
+    }
+    bool connects(VertexId from, VertexId to, EdgeId e) const {
+        if (!memory.knows(e)) return false;
+        const auto ends = graph().Endpoints(e);
+        if (!ends) return false;
+        const auto [a, b] = **ends;
+        return (a == from && b == to) || (a == to && b == from);
+    }
+    bool passable(VertexId v) const { return memory.passable(v, tick); }
+    template <class F> [[nodiscard]] Status ForEachOutgoing(VertexId v, F&& visit) const {
+        if (!v.Fits(VertexCount())) return Fail(ErrorCode::OutOfRange, "Вершина с таким ID отсутствует.");
+        if (!memory.knows(v)) return {};
+        return graph().ForEachOutgoing(v, [&](VertexId n, EdgeId e) -> Status {
+            if (memory.knows(e) && passable(n)) return visit(n, e);
+            return {};
+        });
+    }
+};
+struct SearchWorkspace {
+    BfsWorkspace bfs;
+    DijkstraWorkspace<int> dijkstra;
+    bool profile{};
+
+    template <class Search>
+    auto measure(Counters& stats, Search run) {
+        if (!profile) return run();
+        const auto start = std::clock();
+        auto result = run();
+        stats.searchMs += 1000. * (std::clock() - start) / CLOCKS_PER_SEC;
+        return result;
+    }
+};
+struct LocalStep {
+    VertexId target;
+    EdgeId edge;
+};
+// Пустой путь — осмотреться. У одиночного шага нет собственных буферов.
+using Plan = std::variant<LocalStep, Path>;
+
+class Exploration {
+    Counters& stats;
+    SearchWorkspace& search;
+
+public:
+    const KnownGraph graph;
+    const Knowledge& knowledge;
+    const VertexId at;
+    const AgentId id;
+    const int heading, tick;
+
+    Exploration(const Agent& a, int t, Counters& counters, SearchWorkspace& workspace)
+        : stats(counters), search(workspace), graph(a.knowledge, t), knowledge(a.knowledge),
+          at(a.motion.at), id(a.id), heading(a.motion.heading), tick(t) {}
+    // Поиск и восстановление пути едины. Дерево предыдущего агента недоступно.
+    [[nodiscard]] Result<Plan> nearest(bool (*goal)(const Memory&)) const;
+};
+
+using Explore = Result<Plan> (*)(const Exploration&);
+struct Strategy {
+    const char* name; // Строковый литерал для подписи эксперимента.
+    Explore explore;
+};
+
+[[nodiscard]] Result<Plan> exploreReactive(const Exploration&);
+[[nodiscard]] Result<Plan> exploreFrontier(const Exploration&);
+inline constexpr Strategy reactive{"Reactive", exploreReactive}, frontier{"Frontier", exploreFrontier};
+
+[[nodiscard]] Status planRoute(Agent&, Strategy, bool alarm, int tick, Counters&, SearchWorkspace&);
+} // namespace evac

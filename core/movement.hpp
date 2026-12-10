@@ -1,11 +1,7 @@
 #pragma once
 #include "agent.hpp"
+#include "world_state.hpp"
 namespace evac {
-struct WorldState {
-    Conditions cells;
-    bool alarm{}, helicopter{};
-    int alarmAt{}, passengers{};
-};
 struct Intent {
     AgentId agent{};
     VertexId target;
@@ -21,10 +17,18 @@ struct Movement {
     DynamicArray<Agent>& people;
     Counters& stats;
     int clock;
-    void advance(Agent&);
-    Status resolve(DynamicArray<Intent>& intents);
+    [[nodiscard]] Status advanceTransit(Agent&);
+    [[nodiscard]] Status resolveIntents(DynamicArray<Intent>& intents);
 
 private:
-    void start(Agent&, VertexId, bool push);
+    Status cancelTransit(Agent&, VertexId target);
+    Status completeTransit(Agent&, VertexId target);
+    void startTransit(Agent&, VertexId target, bool pushed = false);
+    Status validateIntent(const Intent&) const;
+    Status resolveIntent(const Intent&);
+    bool reserveStairEntry(VertexId from, VertexId target);
+    Result<std::optional<VertexId>> findSideStep(VertexId from) const;
+    Status yieldOnStairs(Agent&, VertexId target);
+    Status handleOccupiedCell(Agent&, VertexId target, Agent& occupant);
 };
 } // namespace evac

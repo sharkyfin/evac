@@ -1,6 +1,6 @@
 #pragma once
 
-#include <expected>
+#include "core/Result.hpp"
 #include <new>
 
 #include "DefaultDelete.hpp"
@@ -143,8 +143,8 @@ bool operator==(const UniquePtr<T, Deleter>& ptr, decltype(nullptr)) noexcept {
 }
 
 template <class T, class... Args>
-std::expected<UniquePtr<T>, const char*> MakeUnique(Args&&... args) {
+Result<UniquePtr<T>> MakeUnique(Args&&... args) {
     UniquePtr<T> value(new (std::nothrow) T(static_cast<Args&&>(args)...));
-    if (!value) return std::unexpected("Не удалось выделить память.");
+    if (!value) return Fail(ErrorCode::Allocation, "Не удалось выделить память.");
     return value;
 }

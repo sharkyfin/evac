@@ -1,246 +1,165 @@
 #include "simulation.hpp"
-#include "movement.hpp"
-#include "GraphRandom.hpp"
+#include "perception.hpp"
 #include <algorithm>
 
 namespace evac {
-Result<Simulation> Simulation::create(const Building& b, Config c, Strategy s) {
-    if (auto valid = validate(c); !valid)
-        return std::unexpected(valid.error());
-    if (c.map != b.map)
-        return std::unexpected("Конфигурация относится к другой карте.");
-    if (s != Strategy::Reactive && s != Strategy::Frontier)
-        return std::unexpected("Неизвестная стратегия.");
-    Simulation sim(b, c, s);
-    if (auto init = sim.prepare(); !init)
-        return std::unexpected(init.error());
+namespace {
+constexpr int flightPeriod = 300, arrivalDelay = 120, departureDelay = 200;
+constexpr int maxPadWait = flightPeriod + departureDelay - arrivalDelay;
+}
+Result<Simulation> Simulation::create(const Building& b, Config c, Strategy strategy) {
+    auto scenario = Scenario::create(b, c);
+    if (!scenario) return std::unexpected(scenario.error());
+    return create(*scenario, strategy);
+}
+
+Result<Simulation> Simulation::create(const Scenario& scenario, Strategy strategy) {
+    if (scenario.settings().people != scenario.population().GetSize())
+        return Fail(ErrorCode::InvalidState, "Население сценария недоступно.");
+    if (!strategy.name || !strategy.explore)
+        return Fail(ErrorCode::InvalidArgument, "Неизвестная стратегия.");
+    Simulation sim(scenario.layout(), scenario.settings(), strategy);
+    if (auto init = sim.prepare(scenario); !init) return std::unexpected(init.error());
     return sim;
 }
-Status Simulation::prepare() {
-    const auto& g = building.graph;
-    if (auto s = world.cells.Resize(g.VertexCount()); !s)
-        return s;
-    DynamicArray<VertexId> places;
-    for (int i = 0; i < g.VertexCount(); ++i)
-        if (building.tile(VertexId(i)) == Tile::Floor)
-            if (auto s = places.Append(VertexId(i)); !s)
-                return s;
-    if (places.GetSize() < config.people)
-        return std::unexpected("Недостаточно мест для спавна.");
-    if (auto s = people.Resize(config.people); !s)
-        return s;
-    if (auto s = claimCount.Resize(g.VertexCount()); !s)
-        return s;
-    if (auto s = intents.Reserve(config.people); !s)
-        return s;
-    // События выбираются из канонического порядка клеток до перемешивания мест спавна.
-    if (config.hazards) {
-        GraphRandom eventsRng(config.seed ^ 0x5ca11u);
-        auto pick = eventsRng.Index(places.GetSize());
-        if (!pick)
-            return std::unexpected(pick.error());
-        VertexId fire = places[*pick];
-        for (auto e : {Event{config.alarmTick + 40, EventType::Smoke, fire},
-                       Event{config.alarmTick + 60, EventType::Ignite, fire},
-                       Event{config.alarmTick + 100, EventType::Spread, fire}})
-            if (auto s = schedule(e); !s)
-                return s;
-        DynamicArray<VertexId> doors;
-        for (int i = 0; i < g.VertexCount(); ++i)
-            if (building.tile(VertexId(i)) == Tile::Door)
-                if (auto s = doors.Append(VertexId(i)); !s)
-                    return s;
-        if (!doors.IsEmpty()) {
-            auto door = eventsRng.Index(doors.GetSize());
-            if (!door)
-                return std::unexpected(door.error());
-            if (auto s = schedule({config.alarmTick + 30, EventType::Block, doors[*door]}); !s)
-                return s;
-            if (auto s = schedule({config.alarmTick + 220, EventType::Unblock, doors[*door]}); !s)
-                return s;
-        }
-    }
-    GraphRandom rng(config.seed ^ 0xba9ea3u);
-    for (int i = 0; i < config.people; ++i) {
-        auto slot = rng.Index(places.GetSize() - i);
-        if (!slot)
-            return std::unexpected(slot.error());
-        Swap(places[i], places[i + *slot]);
-        Agent& a = people[i];
+
+Status Simulation::prepare(const Scenario& scenario) {
+    search.profile = config.profileSearch;
+    if (auto s = world.initialize(building); !s) return s;
+    if (auto s = people.Resize(config.people); !s) return s;
+    if (auto s = claimCount.Resize(building.graph().VertexCount()); !s) return s;
+    if (auto s = intents.Reserve(config.people); !s) return s;
+    auto schedule = scenario.schedule().fork();
+    if (!schedule) return std::unexpected(schedule.error());
+    events = Move(*schedule);
+
+    for (int i = 0; i < people.GetSize(); ++i) {
+        const auto& start = scenario.population()[i];
+        auto& a = people[i];
         a.id = AgentId(i);
-        a.spawn = a.at = places[i];
-        world.cells[a.at.Index()].occupant = a.id;
-        a.initialHeading = a.heading = int(rng.Next() >> 30);
-        int group = int((rng.Next() >> 8) % 100);
-        a.traits.familiarity = group < config.employees                     ? Familiarity::Employee
-                               : group < config.employees + config.visitors ? Familiarity::Visitor
-                                                                            : Familiarity::Stranger;
-        a.traits.speed = (70 + int((rng.Next() >> 8) % 131)) * config.speedPercent / 100;
-        a.traits.radius = std::max(1, config.vision - int(rng.Next() >> 31));
-        int angleVariation = int(rng.Next() % 11);
-        a.traits.angle = config.fov == 360 ? 360 : std::max(45, config.fov - angleVariation);
-        a.traits.selfishness =
-            int((rng.Next() >> 8) % 100) < config.selfish ? 75 + int(rng.Next() % 26) : int(rng.Next() % 50);
-        int costume = a.traits.familiarity == Familiarity::Employee ? 2 + 2 * int(config.map) : 0;
-        a.traits.model = costume + int(rng.Next() >> 31);
-        if (auto s = initializeKnowledge(building, a); !s)
-            return s;
+        a.motion.at = start.at;
+        a.motion.heading = start.heading;
+        a.traits = start.traits;
+        world.cells[start.at.Index()].occupant = a.id;
+        if (auto s = initializeKnowledge(building, a, config.seed); !s) return s;
     }
+    // Первое наблюдение видит уже полностью расставленное население.
     for (int i = 0; i < people.GetSize(); ++i)
-        if (auto s = observe(building, world.cells, people, people[i], 0, config); !s)
-            return s;
-    if (auto s = schedule({config.alarmTick, EventType::Alarm, {}}); !s)
-        return s;
+        if (auto s = observe(building, world.cells, people, people[i], 0, config); !s) return s;
     return {};
 }
+
 Status Simulation::prepareEvent(Event e) {
-    if (e.tick < clock || e.tick > 100000 || e.type < EventType::Alarm || e.type > EventType::Departure)
-        return std::unexpected("Недопустимый момент или тип события.");
-    if (e.type >= EventType::Block && e.type <= EventType::Smoke) {
-        if (!e.target.Fits(building.graph.VertexCount()))
-            return std::unexpected("Неизвестная вершина события.");
-        auto t = building.tile(e.target);
-        if ((e.type == EventType::CloseExit || e.type == EventType::OpenExit) && t != Tile::Exit &&
-            t != Tile::Pad)
-            return std::unexpected("Выберите клетку выхода.");
-        if ((e.type == EventType::Block || e.type == EventType::Unblock) && t != Tile::Door)
-            return std::unexpected("Выберите дверной проём.");
-    }
-    return events.ReserveForAppend();
+    if (fault) return std::unexpected(*fault);
+    return events.prepare(building, clock, e);
 }
 Status Simulation::schedule(Event e) {
-    if (auto s = prepareEvent(e); !s)
-        return s;
-    int i = events.GetSize();
-    while (i > eventCursor && events[i - 1].tick > e.tick)
-        --i;
-    return events.InsertAt(i, e);
+    if (fault) return std::unexpected(*fault);
+    return events.add(building, clock, e);
 }
 void Simulation::evacuate(Agent& a) {
-    assert(a.released < 0 && !a.moving());
-    world.cells[a.at.Index()].occupant.reset();
+    assert(a.metrics.evacuationTick < 0 && !a.moving());
+    world.cells[a.motion.at.Index()].occupant.reset();
     a.state = State::Evacuated;
-    a.released = clock;
+    a.metrics.evacuationTick = clock;
     ++evacuated;
 }
-void Simulation::apply(Event e) {
+Status Simulation::apply(Event e) {
     if (e.type == EventType::Alarm) {
         if (!world.alarm) {
             world.alarm = true;
             world.alarmAt = clock;
             for (int i = 0; i < people.GetSize(); ++i) {
-                people[i].forgetRoute();
-                people[i].ready = clock;
+                people[i].navigation.clear();
+                people[i].motion.readyAt = clock;
             }
         }
-        return;
+        return {};
     }
     if (e.type == EventType::Arrival) {
         world.helicopter = true;
         world.passengers = 0;
-        return;
+        return {};
     }
     if (e.type == EventType::Departure) {
         if (!world.helicopter)
-            return;
-        // FIFO по времени прибытия. При равном времени стабильный ID.
-        for (int seat = 0; seat < config.capacity; ++seat) {
-            Agent* first = nullptr;
-            for (int i = 0; i < people.GetSize(); ++i) {
-                Agent& a = people[i];
-                if (a.state == State::AtPad && !impassable(world.cells[a.at.Index()]) &&
-                    (!first || a.padSince < first->padSince))
-                    first = &a;
-            }
-            if (!first)
-                break;
-            first->reason = Reason::Boarded;
-            evacuate(*first);
-            ++world.passengers;
+            return {};
+        DynamicArray<Agent*> queue;
+        for (int i = 0; i < people.GetSize(); ++i) {
+            Agent& a = people[i];
+            if (a.state == State::AtPad && !impassable(world.cells[a.motion.at.Index()]))
+                if (auto added = queue.Append(&a); !added) return added;
         }
+        queue.Sort([](const Agent* a, const Agent* b) {
+            if (a->motion.padArrivalTick != b->motion.padArrivalTick) return a->motion.padArrivalTick < b->motion.padArrivalTick;
+            return a->id < b->id;
+        });
+        const int seats = std::min(config.capacity, queue.GetSize());
+        for (int i = 0; i < seats; ++i) {
+            auto& a = *queue[i];
+            a.navigation.reason = Reason::Boarded;
+            evacuate(a);
+        }
+        world.passengers = seats;
         world.helicopter = false;
-        return;
+        return {};
     }
-    auto& cell = world.cells[e.target.Index()];
-    switch (e.type) {
-    case EventType::Block:
-    case EventType::CloseExit:
-        cell.closed = true;
-        break;
-    case EventType::Unblock:
-    case EventType::OpenExit:
-        cell.closed = false;
-        break;
-    case EventType::Smoke:
-        cell.smoke = true;
-        break;
-    case EventType::Ignite:
-        cell.fire = true;
-        cell.smoke = true;
-        break;
-    case EventType::Spread: {
-        auto p = building.point(e.target);
-        for (int d = 0; d < 4; ++d) {
-            Point q{p.x + dx[d], p.y + dy[d], p.floor};
-            if (building.inside(q) && building.joinsOnFloor(p, q) && cell.fire) {
-                auto& other = world.cells[building.cell(q).vertex.Index()];
-                other.fire = true;
-                other.smoke = true;
-            }
-        }
-        break;
-    }
-    default:
-        break;
-    }
+    return applyHazard(building, world, events, e);
 }
 Status Simulation::step() {
-    if (finished())
-        return {};
-    while (eventCursor < events.GetSize() && events[eventCursor].tick == clock)
-        apply(events[eventCursor++]);
+    if (fault) return std::unexpected(*fault);
+    auto status = tickOnce();
+    if (!status) fault = status.error();
+    return status;
+}
+Status Simulation::applyEvents() {
+    while (auto event = events.takeDue(clock))
+        if (auto s = apply(*event); !s) return s;
     if (world.alarm && config.map == Map::Evolution) {
-        int phase = (clock - world.alarmAt) % 300;
-        if (phase == 120)
-            apply({clock, EventType::Arrival, {}});
-        if (phase == 200)
-            apply({clock, EventType::Departure, {}});
+        int phase = (clock - world.alarmAt) % flightPeriod;
+        if (phase == arrivalDelay) return apply({clock, EventType::Arrival, {}});
+        if (phase == departureDelay) return apply({clock, EventType::Departure, {}});
     }
-    Movement movement{building, config, world, people, stats, clock};
-    for (int i = 0; i < people.GetSize(); ++i)
-        movement.advance(people[i]);
-    if (auto s = intents.Resize(0); !s)
-        return s;
+    return {};
+}
+void Simulation::serviceExits() {
     // Сначала освобождаем все выходы. Затем каждый наблюдатель видит одну
     // и ту же занятость независимо от очередности принятия решений.
     for (int i = 0; i < people.GetSize(); ++i) {
         auto& a = people[i];
-        if (a.released >= 0 || a.moving())
+        if (a.metrics.evacuationTick >= 0 || a.moving())
             continue;
-        Tile tile = building.tile(a.at);
-        if (world.alarm && !impassable(world.cells[a.at.Index()])) {
+        Tile tile = building.tile(a.motion.at);
+        if (world.alarm && !impassable(world.cells[a.motion.at.Index()])) {
             if (tile == Tile::Exit) {
                 evacuate(a);
                 continue;
             }
-            if (tile == Tile::Pad) {
-                if (a.state != State::AtPad)
-                    a.padSince = clock;
-                a.state = State::AtPad;
-                continue;
+            if (tile == Tile::Pad && clock >= a.motion.padRetryAfter) {
+                if (a.state != State::AtPad) a.motion.padArrivalTick = clock;
+                if (clock - a.motion.padArrivalTick < maxPadWait) {
+                    a.state = State::AtPad;
+                    continue;
+                }
             }
         }
-        if (a.state == State::AtPad)
+        if (a.state == State::AtPad) {
+            a.motion.padRetryAfter = clock + flightPeriod;
+            a.navigation.clear();
             a.state = State::Waiting;
+        }
     }
+}
+Status Simulation::collectIntents() {
+    intents.Reset();
     for (int i = 0; i < people.GetSize(); ++i) {
         auto& a = people[i];
-        if (a.released >= 0 || a.moving() || a.state == State::AtPad)
+        if (a.metrics.evacuationTick >= 0 || a.moving() || a.state == State::AtPad)
             continue;
-        if (clock < a.ready) {
+        if (clock < a.motion.readyAt) {
             a.state = world.alarm ? State::Waiting : State::Idle;
             if (!world.alarm) {
-                auto p = building.point(a.at);
+                auto p = building.point(a.motion.at);
                 for (int d = 0; d < 4; ++d) {
                     Point q{p.x + dx[d], p.y + dy[d], p.floor};
                     if (building.inside(q) &&
@@ -250,24 +169,32 @@ Status Simulation::step() {
             }
             continue;
         }
-        if (clock - a.knowledge.seenTick >= 3 || a.knowledge.nodes[a.at.Index()].visited == clock) {
+        if (clock - a.knowledge.lastObservationTick >= 3 || a.knowledge.visitedAt(a.motion.at) == clock) {
             if (auto s = observe(building, world.cells, people, a, clock, config); !s)
                 return s;
         }
-        KnownGraph view(building.graph, a.knowledge, clock);
-        if (auto s = decide(view, a, strategy, world.alarm, clock, stats); !s)
+        if (auto s = planRoute(a, strategy, world.alarm, clock, stats, search); !s)
             return s;
-        if (a.cursor >= a.path.vertices.GetCount()) {
-            a.heading = (a.heading + 1) % 4;
-            a.ready = clock + 3;
+        const auto& route = a.navigation;
+        const int length = route.path.vertices.GetCount();
+        if (route.cursor < 0 || route.cursor > length)
+            return Fail(ErrorCode::InvalidState, "Некорректный индекс маршрута.");
+        if (route.cursor == length) {
+            a.motion.heading = (a.motion.heading + 1) % 4;
+            a.motion.readyAt = clock + 3;
             a.state = State::Waiting;
             continue;
         }
-        auto priority = uint32_t(std::min(1000, a.wait) * 4 + a.traits.selfishness) * 256 +
-                        ballot(config.seed, clock, i) % 256;
-        if (auto s = intents.Append({a.id, a.path.vertices[a.cursor], priority}); !s)
+        const auto next = route.path.vertices[route.cursor];
+        if (!a.knowledge.passable(next, clock)) return Fail(ErrorCode::InvalidState, "Неизвестная или недоступная цель.");
+        auto priority = uint32_t(std::min(1000, a.motion.blockedTicks) * 4 + a.traits.selfishness) * 256 +
+                        deterministicRoll(config.seed, clock, int(a.id)) % 256;
+        if (auto s = intents.Append({a.id, next, priority}); !s)
             return s;
     }
+    return {};
+}
+void Simulation::countClaims() {
     for (int i = 0; i < intents.GetSize(); ++i) {
         int count = ++claimCount[intents[i].target.Index()];
         ++stats.claims;
@@ -277,12 +204,22 @@ Status Simulation::step() {
     }
     for (int i = 0; i < intents.GetSize(); ++i)
         claimCount[intents[i].target.Index()] = 0;
-    if (auto s = movement.resolve(intents); !s)
+}
+Status Simulation::tickOnce() {
+    if (finished()) return {};
+    if (auto s = applyEvents(); !s) return s;
+    Movement movement{building, config, world, people, stats, clock};
+    for (int i = 0; i < people.GetSize(); ++i)
+        if (auto s = movement.advanceTransit(people[i]); !s) return s;
+    serviceExits();
+    if (auto s = collectIntents(); !s) return s;
+    countClaims();
+    if (auto s = movement.resolveIntents(intents); !s)
         return s;
     for (int i = 0; i < people.GetSize(); ++i) {
         auto& a = people[i];
         if (a.state == State::Waiting || a.state == State::AtPad)
-            ++a.waitTicks;
+            ++a.metrics.waitTicks;
     }
     ++clock;
     return {};

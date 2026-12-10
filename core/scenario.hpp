@@ -1,0 +1,32 @@
+#pragma once
+#include "agent.hpp"
+#include "events.hpp"
+
+namespace evac {
+struct Spawn {
+    VertexId at;
+    int heading{};
+    Traits traits;
+};
+
+// Сценарий фиксирует все случайные входы до выбора стратегии.
+// Каждый прогон получает свою память наблюдений и независимые часы.
+class Scenario {
+    Building building;
+    Config config;
+    DynamicArray<Spawn> roster;
+    EventSchedule script;
+
+    Scenario(const Building& b, Config c) : building(b), config(c) {}
+    Status generatePopulation(DynamicArray<VertexId>&);
+    Status generateEvents(const DynamicArray<VertexId>& places);
+
+public:
+    [[nodiscard]] static Result<Scenario> create(const Building&, Config,
+                                                  const DynamicArray<Event>& manual = {});
+    const Building& layout() const { return building; }
+    const Config& settings() const { return config; }
+    const auto& population() const { return roster; }
+    const auto& schedule() const { return script; }
+};
+} // namespace evac

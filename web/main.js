@@ -25,14 +25,14 @@ const reasons = [
 const flags = { graph: false, sight: false, path: false, heat: false };
 const fields = [
   ['seed', 'Seed', 42, 0, 2147483647],
-  ['people', 'Люди', 200, 1, 1000],
+  ['people', 'Люди', 200, 1, 2147483647],
   ['employees', 'Сотрудники, %', 35, 0, 100],
   ['visitors', 'Посетители, %', 35, 0, 100],
   ['selfish', 'Доля эгоистов, %', 30, 0, 100],
   ['vision', 'Радиус обзора, м', 6, 1, 12],
   ['fov', 'Поле зрения, °', 120, 45, 360],
   ['limit', 'Лимит, такты по 0,1 с', 6000, 1, 36000],
-  ['capacity', 'Мест в вертолёте', 8, 1, 1000],
+  ['capacity', 'Мест в вертолёте', 8, 1, 2147483647],
   ['speedPercent', 'Темп ходьбы, %', 100, 50, 150],
 ];
 for (const [id, title, value, min, max] of fields) {
@@ -112,8 +112,7 @@ function reset(cfg, selectedMap = read('map'), selectedMode = read('mode')) {
     b = unwrap(engine.geometry());
     b.seed = cfg.seed;
     scene.reset(b);
-  }
-  scene.clearActors();
+  } else scene.clearActors();
   pause(false);
   $('error').hidden = true;
   acc = 0;
@@ -239,6 +238,10 @@ function refresh(jump = false) {
   for (let p = 0; p < 2; p++)
     if (mode === 2 || mode === p) {
       const snap = unwrap(engine.snapshot(p));
+      const { people, peopleStride } = snap;
+      snap.people = Array.from({ length: people.length / peopleStride }, (_, i) =>
+        people.subarray(i * peopleStride, (i + 1) * peopleStride),
+      );
       snapshots[p] = snap;
       if (!series[p].length || series[p].at(-1)[0] !== snap.tick) series[p].push([snap.tick, snap.evacuated]);
     }
@@ -332,20 +335,8 @@ function wire() {
     const type = read('eventType'),
       select = $('target');
     select.replaceChildren();
-    const area = b.width * b.height;
-    for (let i = level * area; i < (level + 1) * area; i++) {
-      const t = b.tiles[i],
-        id = b.ids[i];
-      if (
-        id < 0 ||
-        ((type === 1 || type === 2) && t !== 7) ||
-        ((type === 3 || type === 4) && t !== 9 && t !== 10)
-      )
-        continue;
-      select.add(
-        new Option('(' + (i % b.width) + ', ' + (Math.floor(i / b.width) % b.height) + ') · V' + id, id),
-      );
-    }
+    for (const [id, x, y] of unwrap(engine.eventTargets(type, level)))
+      select.add(new Option('(' + x + ', ' + y + ') · V' + id, id));
   }
   $('eventButton').onclick = () => {
     targets();
@@ -402,7 +393,7 @@ function wire() {
       $(key).setAttribute('aria-pressed', String(flags[key]));
       if ((key === 'sight' || key === 'path') && flags[key] && selected === null) {
         const first = snapshots[current].people.find((p) => p[9] === level || p[10] === level);
-        if (first) inspect(first[0]);
+        if (first) return inspect(first[0]);
       }
       scene.overlay(detail, flags, snapshots[current]);
     };

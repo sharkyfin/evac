@@ -1,24 +1,25 @@
 #include "world.hpp"
 #include "algorithms/Traversal.hpp"
 #include "GraphRandom.hpp"
+#include <climits>
 
 namespace evac {
 Status validate(const Config& c) {
     if (c.map < Map::Hospital || c.map > Map::Evolution)
-        return std::unexpected("Неизвестная карта.");
-    if (c.people < 1 || c.people > 1000)
-        return std::unexpected("Укажите от 1 до 1000 людей.");
+        return Fail(ErrorCode::InvalidArgument, "Неизвестная карта.");
+    if (c.people < 1)
+        return Fail(ErrorCode::InvalidArgument, "Укажите положительное число людей.");
     if (c.employees < 0 || c.visitors < 0 || c.employees > 100 || c.visitors > 100 - c.employees ||
         c.selfish < 0 || c.selfish > 100)
-        return std::unexpected("Проверьте проценты профилей.");
+        return Fail(ErrorCode::InvalidArgument, "Проверьте проценты профилей.");
     if (c.vision < 1 || c.vision > 12 || c.fov < 45 || c.fov > 360)
-        return std::unexpected("Радиус 1–12 м, угол 45–360°.");
+        return Fail(ErrorCode::InvalidArgument, "Радиус 1–12 м, угол 45–360°.");
     if (c.limit < 1 || c.limit > 36000 || c.alarmTick < 0 || c.alarmTick > 36000 || c.speedPercent < 50 ||
-        c.speedPercent > 150 || c.capacity < 1 || c.capacity > 1000)
-        return std::unexpected("Недопустимое время или вместимость.");
+        c.speedPercent > 150 || c.capacity < 1)
+        return Fail(ErrorCode::InvalidArgument, "Недопустимое время или вместимость.");
     return {};
 }
-uint32_t ballot(uint32_t seed, int tick, int id) {
+uint32_t deterministicRoll(uint32_t seed, int tick, int id) {
     uint32_t n = seed ^ (uint32_t(tick) * 0x9e3779b9u) ^ (uint32_t(id) * 0x85ebca6bu);
     n ^= n >> 16;
     n *= 0x7feb352du;
@@ -26,72 +27,148 @@ uint32_t ballot(uint32_t seed, int tick, int id) {
     n *= 0x846ca68bu;
     return n ^ (n >> 16);
 }
-Result<Building> materialize(Building b) {
-    if (b.width < 1 || b.height < 1 || b.floors < 1 || b.floors > 12 ||
-        b.width > 65536 / b.height / b.floors || b.cells.GetSize() != b.width * b.height * b.floors ||
-        b.graph.VertexCount())
-        return std::unexpected("Некорректные размеры планировки.");
+Result<Building> materialize(const Layout& layout) {
+    auto cells = layout.cells.Clone();
+    if (!cells) return std::unexpected(cells.error());
+    auto wells = layout.wells.Clone();
+    if (!wells) return std::unexpected(wells.error());
+    return Building::build({layout.map, layout.width, layout.height, layout.floors,
+                            Move(*cells), Move(*wells)}, false);
+}
+Result<Building> Building::build(Layout layout, bool signs) {
+    if (layout.map < Map::Hospital || layout.map > Map::Evolution ||
+        layout.width < 1 || layout.height < 1 || layout.floors < 1 ||
+        layout.width > INT_MAX / layout.height / layout.floors ||
+        layout.cells.GetSize() != layout.width * layout.height * layout.floors)
+        return Fail(ErrorCode::InvalidTopology, "Некорректные размеры планировки.");
+    auto data = std::make_shared<Data>(Data{Move(layout), {}, {}, 0});
+    auto& l = data->layout;
+    auto& graph = data->graph;
+    Building b(data);
+    for (int i = 0; i < l.cells.GetSize(); ++i) {
+        auto& cell = l.cells[i];
+        if (cell.tile < Tile::Floor || cell.tile > Tile::Flight ||
+            cell.arrow < -1 || cell.arrow > 3 ||
+            (cell.tile == Tile::Flight ? (cell.rise <= 0 || cell.rise >= Stairwell::risers) : cell.rise != 0))
+            return Fail(ErrorCode::InvalidTopology, "Некорректная геометрия клетки.");
+        cell.vertex = VertexId(-1);
+        cell.passage = PassageId(-1);
+    }
     VertexId exit{-1};
-    for (int f = 0; f < b.floors; ++f)
-        for (int y = 0; y < b.height; ++y)
-            for (int x = 0; x < b.width; ++x) {
+    for (int f = 0; f < l.floors; ++f)
+        for (int y = 0; y < l.height; ++y)
+            for (int x = 0; x < l.width; ++x) {
                 Point p{x, y, f};
-                Cell& cell = b.cells[b.index(p)];
+                Cell& cell = l.cells[b.index(p)];
                 if (solid(cell.tile))
                     continue;
-                auto id = b.graph.AddVertex(p);
+                auto id = graph.AddVertex(p);
                 if (!id)
                     return std::unexpected(id.error());
                 cell.vertex = *id;
+                data->exits += cell.tile == Tile::Exit || cell.tile == Tile::Pad;
                 if (cell.tile == Tile::Exit)
                     exit = *id;
                 for (auto q : {Point{x - 1, y, f}, Point{x, y - 1, f}}) {
                     if (!b.inside(q) || !b.joinsOnFloor(p, q))
                         continue;
-                    auto edge = b.graph.AddEdge(*id, b.cell(q).vertex, b.cost(p, q));
+                    auto edge = graph.AddEdge(*id, b.cell(q).vertex, b.cost(p, q));
                     if (!edge)
                         return std::unexpected(edge.error());
                 }
             }
-    for (int i = 0; i < b.wells.GetSize(); ++i)
-        for (int f = 1; f < b.floors; ++f) {
-            const auto& well = b.wells[i];
-            if ((well.direction != 1 && well.direction != -1) || well.x < 1 || well.x >= b.width - 1 ||
-                well.y < 0 || well.y >= b.height || !b.inside(well.at(0, well.run + 1, f)))
-                return std::unexpected("Шахта лестницы выходит за границы здания.");
-            Point lip = well.at(1, 1, f - 1), landing = well.at(1, 0, f);
-            if (b.cell(well.at(-1, 0, f - 1)).tile != Tile::Stair || b.cell(lip).tile != Tile::Flight ||
-                b.cell(landing).tile != Tile::Stair || b.climb(lip, landing) != 1)
-                return std::unexpected("Лестница не выходит на верхнюю площадку.");
-            auto passage = b.cell(lip).vertex;
-            b.cells[b.index(landing)].passage = passage;
-            b.cells[b.index(well.at(-1, 0, f - 1))].passage = passage;
-            for (int d = 1; d <= well.run + 1; ++d)
-                for (int lane = -1; lane <= 1; ++lane) {
-                    auto& part = b.cells[b.index(well.at(lane, d, f - 1))];
-                    if (part.tile == Tile::Flight)
-                        part.passage = passage;
-                }
-            auto edge = b.graph.AddEdge(b.cell(lip).vertex, b.cell(landing).vertex, b.cost(lip, landing));
-            if (!edge)
-                return std::unexpected(edge.error());
+    for (int i = 0; i < l.wells.GetSize(); ++i) {
+        const auto& well = l.wells[i];
+        if ((well.direction != 1 && well.direction != -1) || l.floors < 2 ||
+            well.x < 1 || well.x >= l.width - 1 || well.y < 0 || well.y >= l.height ||
+            (well.direction < 0 ? well.y : l.height - 1 - well.y) < well.run + 1)
+            return Fail(ErrorCode::InvalidTopology, "Шахта лестницы выходит за границы здания.");
+        for (int f = 1; f < l.floors; ++f) {
+            Point low = well.at(-1, 0, f - 1), high = well.at(1, 0, f);
+            const PassageId passage{data->passages.GetSize()};
+            auto attach = [&](Point p, Tile tile, int rise) {
+                auto& cell = l.cells[b.index(p)];
+                if (cell.tile != tile || cell.rise != rise || int(cell.passage) >= 0) return false;
+                cell.passage = passage;
+                return true;
+            };
+            if (!attach(low, Tile::Stair, 0) || !attach(high, Tile::Stair, 0))
+                return Fail(ErrorCode::InvalidTopology, "Некорректные пороги лестницы.");
+            for (int d = 1; d <= well.run; ++d)
+                if (!attach(well.at(-1, d, f - 1), Tile::Flight, 2 * d - 1) ||
+                    !attach(well.at(1, d, f - 1), Tile::Flight, well.risers - (2 * d - 1)))
+                    return Fail(ErrorCode::InvalidTopology, "Некорректная геометрия лестничного марша.");
+            for (int lane = -1; lane <= 1; ++lane)
+                if (!attach(well.at(lane, well.run + 1, f - 1), Tile::Flight, well.risers / 2))
+                    return Fail(ErrorCode::InvalidTopology, "Некорректная поворотная площадка.");
+            if (auto added = data->passages.Append(low.floor); !added)
+                return std::unexpected(added.error());
+            Point lip = well.at(1, 1, f - 1);
+            auto edge = graph.AddEdge(b.cell(lip).vertex, b.cell(high).vertex, b.cost(lip, high));
+            if (!edge) return std::unexpected(edge.error());
         }
-    for (int i = 0; i < b.cells.GetSize(); ++i)
-        if (stair(b.cells[i].tile) && !b.cells[i].passage.Fits(b.graph.VertexCount()))
-            return std::unexpected("Лестничная клетка не относится к маршу.");
-    if (!exit.Fits(b.graph.VertexCount()))
-        return std::unexpected("Нет наземного выхода.");
-    auto reachable = BFS(b.graph, exit);
+    }
+    for (int i = 0; i < l.cells.GetSize(); ++i) {
+        const auto& cell = l.cells[i];
+        if (stair(cell.tile) && int(cell.passage) < 0)
+            return Fail(ErrorCode::InvalidTopology, "Лестничная клетка не относится к маршу.");
+        if (cell.tile != Tile::Flight) continue;
+        int degree = 0;
+        auto checked = graph.ForEachOutgoing(cell.vertex, [&](VertexId n, EdgeId) -> Status {
+            ++degree;
+            if (b.cell(b.point(n)).passage != cell.passage)
+                return Fail(ErrorCode::InvalidTopology, "Лестничный марш соединён с чужим порогом.");
+            return {};
+        });
+        if (!checked) return std::unexpected(checked.error());
+        if (degree != 2)
+            return Fail(ErrorCode::InvalidTopology, "Лестничный марш должен соединять два порога.");
+    }
+    if (!exit.Fits(graph.VertexCount()))
+        return Fail(ErrorCode::InvalidTopology, "Нет наземного выхода.");
+    auto reachable = BFS(graph, exit);
     if (!reachable)
         return std::unexpected(reachable.error());
-    if (reachable->order.GetCount() != b.graph.VertexCount())
-        return std::unexpected("Изолированное помещение.");
+    if (reachable->order.GetCount() != graph.VertexCount())
+        return Fail(ErrorCode::InvalidTopology, "Изолированное помещение.");
+    if (!signs)
+        return b;
+    // Обратный обход от выходов задаёт стрелки от дверей к путям эвакуации.
+    auto marks = PrepareBfs(graph.VertexCount());
+    if (!marks)
+        return std::unexpected(marks.error());
+    int count = 0;
+    for (int i = 0; i < l.cells.GetSize(); ++i) {
+        const Cell& c = l.cells[i];
+        if (c.tile == Tile::Exit || c.tile == Tile::Pad) {
+            marks->visited[c.vertex.Index()] = true;
+            marks->order[count++] = c.vertex;
+        }
+    }
+    if (auto status = TraverseBreadthFirst(graph, *marks, count); !status)
+        return std::unexpected(status.error());
+    for (int i = 0; i < count; ++i) {
+        VertexId v = marks->order[i];
+        if (b.tile(v) != Tile::Door && b.tile(v) != Tile::Stair)
+            continue;
+        while (true) {
+            Point p = b.point(v);
+            Cell& c = l.cells[b.index(p)];
+            if (c.arrow >= 0 || c.tile == Tile::Exit || c.tile == Tile::Pad || c.tile == Tile::Flight)
+                break;
+            v = marks->predecessor[v.Index()].vertex;
+            Point q = b.point(v);
+            for (int d = 0; d < 4; ++d)
+                if (p.x + dx[d] == q.x && p.y + dy[d] == q.y)
+                    c.arrow = d;
+        }
+    }
     return b;
 }
 Result<Building> generate(Map map, uint32_t seed) {
     if (map < Map::Hospital || map > Map::Evolution)
-        return std::unexpected("Неизвестная карта.");
-    Building b;
+        return Fail(ErrorCode::InvalidArgument, "Неизвестная карта.");
+    Layout b;
     b.map = map;
     b.width = map == Map::Hospital ? 100 : 80;
     b.height = map == Map::Hospital ? 70 : map == Map::Bunker ? 60 : 80;
@@ -200,40 +277,6 @@ Result<Building> generate(Map map, uint32_t seed) {
                 for (int y = mid - 1; y <= mid + 1; ++y)
                     put(x, y, Tile::Pad);
     }
-    auto built = materialize(Move(b));
-    if (!built)
-        return built;
-    // Разметка здания постоянна. Обратный обход от выходов задаёт стрелки на
-    // пути от дверей. При пожаре знаки остаются прежними, обход ищет сам агент.
-    auto marks = PrepareBfs(built->graph.VertexCount());
-    if (!marks)
-        return std::unexpected(marks.error());
-    int count = 0;
-    for (int i = 0; i < built->cells.GetSize(); ++i) {
-        const Cell& c = built->cells[i];
-        if (c.tile == Tile::Exit || c.tile == Tile::Pad) {
-            marks->visited[c.vertex.Index()] = true;
-            marks->order[count++] = c.vertex;
-        }
-    }
-    if (auto status = TraverseBreadthFirst(built->graph, *marks, count); !status)
-        return std::unexpected(status.error());
-    for (int i = 0; i < count; ++i) {
-        VertexId v = marks->order[i];
-        if (built->tile(v) != Tile::Door && built->tile(v) != Tile::Stair)
-            continue;
-        while (true) {
-            Point p = built->point(v);
-            Cell& c = built->cells[built->index(p)];
-            if (c.arrow >= 0 || c.tile == Tile::Exit || c.tile == Tile::Pad || c.tile == Tile::Flight)
-                break;
-            v = marks->predecessor[v.Index()].vertex;
-            Point q = built->point(v);
-            for (int d = 0; d < 4; ++d)
-                if (p.x + dx[d] == q.x && p.y + dy[d] == q.y)
-                    c.arrow = d;
-        }
-    }
-    return built;
+    return Building::build(Move(b), true);
 }
 } // namespace evac

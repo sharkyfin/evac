@@ -4,6 +4,7 @@
 
 template <class T, class Compare>
 void InsertionSort(T* first, T* last, Compare comp) {
+    if (first == last) return;
     for (T* i = first + 1; i < last; ++i) {
         T key = Move(*i);
         T* j = i;

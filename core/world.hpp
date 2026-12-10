@@ -2,11 +2,9 @@
 #include "graphs/Graph.hpp"
 #include <cassert>
 #include <cstdint>
+#include <memory>
 
 namespace evac {
-template <class T> using Result = std::expected<T, const char*>;
-using Status = Result<void>;
-static_assert(__cpp_lib_expected >= 202202L);
 enum class Map { Hospital, Bunker, Evolution };
 enum class Tile {
     Floor,
@@ -36,15 +34,22 @@ struct Point {
     constexpr Point(int x, int y, int f) : Point(x, y, FloorId(f)) {}
     constexpr int level() const { return static_cast<int>(floor); }
 };
+enum class PassageId : int {};
+
 struct Cell {
     Tile tile{Tile::Floor};
     VertexId vertex{-1};
-    VertexId passage{-1}; // Общий идентификатор маршей и двух порогов между этажами.
+    PassageId passage{-1}; // Общий идентификатор маршей и двух порогов между этажами.
     int8_t arrow{-1}; // Направление видимой разметки пути эвакуации.
     int8_t rise{}; // Высота центра пути в подступенках над плитой своего этажа.
 };
 using GridGraph = UndirectedGraph<Point, int>;
 constexpr int dx[]{1, 0, -1, 0}, dy[]{0, 1, 0, -1};
+inline int directionTo(Point from, Point to) {
+    for (int direction = 0; direction < 4; ++direction)
+        if (to.x - from.x == dx[direction] && to.y - from.y == dy[direction]) return direction;
+    return -1;
+}
 constexpr int horizontalLength = 6; // Дециметры в клетке.
 struct Stairwell {
     int x{}, y{}, direction{};
@@ -58,22 +63,53 @@ constexpr bool stair(Tile t) {
 constexpr bool solid(Tile t) {
     return (t >= Tile::Wall && t <= Tile::Plant) || (t >= Tile::Sofa && t <= Tile::Shaft);
 }
-struct Building {
+// Планировка принадлежит редактору до построения графа.
+struct Layout {
     Map map{};
     int width{}, height{}, floors{};
     DynamicArray<Cell> cells;
-    GridGraph graph;
     DynamicArray<Stairwell> wells;
     int index(Point p) const { return (p.level() * height + p.y) * width + p.x; }
     bool inside(Point p) const {
         return p.x >= 0 && p.x < width && p.y >= 0 && p.y < height && p.level() >= 0 && p.level() < floors;
     }
+};
+
+// Копирование дескриптора продлевает жизнь общей топологии.
+class Building {
+    struct Data {
+        Layout layout;
+        GridGraph graph;
+        DynamicArray<FloorId> passages;
+        int exits{};
+    };
+    std::shared_ptr<const Data> data;
+    explicit Building(const std::shared_ptr<Data>& owner) : data(owner) {}
+    static Result<Building> build(Layout, bool signs);
+    friend Result<Building> materialize(const Layout&);
+    friend Result<Building> generate(Map, uint32_t);
+
+public:
+    Building(const Building&) noexcept = default;
+    Building& operator=(const Building&) noexcept = default;
+    int passageCount() const { return data->passages.GetSize(); }
+    FloorId lowerFloor(PassageId id) const { return data->passages[int(id)]; }
+    int exitCount() const { return data->exits; }
+    Map map() const { return data->layout.map; }
+    int width() const { return data->layout.width; }
+    int height() const { return data->layout.height; }
+    int floors() const { return data->layout.floors; }
+    const auto& cells() const { return data->layout.cells; }
+    const auto& wells() const { return data->layout.wells; }
+    const GridGraph& graph() const { return data->graph; }
+    int index(Point p) const { return data->layout.index(p); }
+    bool inside(Point p) const { return data->layout.inside(p); }
     const Cell& cell(Point p) const {
         assert(inside(p));
-        return cells[index(p)];
+        return cells()[index(p)];
     }
     Point point(VertexId v) const {
-        auto p = graph.VertexData(v);
+        auto p = graph().VertexData(v);
         assert(p);
         return **p;
     }
@@ -98,16 +134,16 @@ struct Building {
 };
 // Проводит рёбра только через соседние доступные клетки и верхние пороги лестничных маршей.
 // Принимает ещё не индексированную планировку, возвращает проверенную связную топологию.
-[[nodiscard]] Result<Building> materialize(Building layout);
+[[nodiscard]] Result<Building> materialize(const Layout& layout);
 [[nodiscard]] Result<Building> generate(Map map, uint32_t seed);
 struct Config {
     Map map{Map::Evolution};
     uint32_t seed{42};
     int people{200}, employees{35}, visitors{35}, selfish{30}, vision{6}, fov{120};
     int limit{6000}, alarmTick{100}, capacity{8}, speedPercent{100};
-    bool hazards{true};
+    bool hazards{true}, profileSearch{};
 };
 [[nodiscard]] Status validate(const Config& c);
-// Детерминированная ничья, не расходующая последовательности событий и спавна.
-uint32_t ballot(uint32_t seed, int tick, int id);
+// Выбор по ключу не расходует последовательности генерации событий и населения.
+uint32_t deterministicRoll(uint32_t seed, int tick, int id);
 } // namespace evac

@@ -23,7 +23,7 @@ void BinaryHeap<T, Compare>::Down(int index) {
 }
 
 template <class T, class Compare>
-std::expected<void, const char*> BinaryHeap<T, Compare>::EraseAt(int index) {
+Status BinaryHeap<T, Compare>::EraseAt(int index) {
     const int last = GetCount() - 1;
     if (index != last) values[index] = Move(values[last]);
     if (auto removed = values.RemoveAt(last); !removed) return removed;
@@ -38,7 +38,7 @@ template <class T, class Compare>
 BinaryHeap<T, Compare>::BinaryHeap(Compare compare) : compare(Move(compare)) {}
 
 template <class T, class Compare>
-std::expected<BinaryHeap<T, Compare>, const char*> BinaryHeap<T, Compare>::From(const ICollectible<T>& source,
+Result<BinaryHeap<T, Compare>> BinaryHeap<T, Compare>::From(const ICollectible<T>& source,
     Compare compare) {
     auto sequence = ArraySequence<T>::From(source);
     if (!sequence) return std::unexpected(sequence.error());
@@ -58,18 +58,18 @@ template <class T, class Compare>
 void BinaryHeap<T, Compare>::Clear() { values.Clear(); }
 
 template <class T, class Compare>
-std::expected<void, const char*> BinaryHeap<T, Compare>::Add(T value) {
+Status BinaryHeap<T, Compare>::Add(T value) {
     if (auto added = values.Append(Move(value)); !added) return added;
     Up(GetCount() - 1);
     return {};
 }
 
 template <class T, class Compare>
-std::expected<const T*, const char*> BinaryHeap<T, Compare>::Peek() const { return values.GetFirst(); }
+Result<const T*> BinaryHeap<T, Compare>::Peek() const { return values.GetFirst(); }
 
 template <class T, class Compare>
-std::expected<T, const char*> BinaryHeap<T, Compare>::Pop() {
-    if (values.IsEmpty()) return std::unexpected("Контейнер пуст.");
+Result<T> BinaryHeap<T, Compare>::Pop() {
+    if (values.IsEmpty()) return Fail(ErrorCode::Empty, "Контейнер пуст.");
     T result = Move(values[0]);
     if (auto erased = EraseAt(0); !erased) return std::unexpected(erased.error());
     return result;
@@ -84,11 +84,11 @@ bool BinaryHeap<T, Compare>::Contains(const T& value) const {
 }
 
 template <class T, class Compare>
-std::expected<void, const char*> BinaryHeap<T, Compare>::Remove(const T& value) {
+Status BinaryHeap<T, Compare>::Remove(const T& value) {
     for (int i = 0; i < GetCount(); ++i) {
         if (values[i] == value) return EraseAt(i);
     }
-    return std::unexpected("Запись не найдена.");
+    return Fail(ErrorCode::NotFound, "Запись не найдена.");
 }
 
 template <class T, class Compare>
@@ -100,4 +100,4 @@ bool BinaryHeap<T, Compare>::IsValid() const {
 }
 
 template <class T, class Compare>
-std::expected<UniquePtr<IEnumerator<T>>, const char*> BinaryHeap<T, Compare>::GetEnumerator() const { return values.GetEnumerator(); }
+Result<UniquePtr<IEnumerator<T>>> BinaryHeap<T, Compare>::GetEnumerator() const { return values.GetEnumerator(); }

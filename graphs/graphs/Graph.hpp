@@ -1,7 +1,8 @@
 #pragma once
 
-#include <expected>
+#include "core/Result.hpp"
 #include <limits.h>
+#include <optional>
 
 #include "sequences/ArraySequence.hpp"
 #include "sequences/DynamicArray.hpp"
@@ -24,7 +25,6 @@ public:
     constexpr int Index() const noexcept { return value; }
     constexpr bool Fits(int count) const noexcept { return value >= 0 && value < count; }
     constexpr bool operator==(VertexId other) const noexcept { return value == other.value; }
-    constexpr bool operator!=(VertexId other) const noexcept { return value != other.value; }
 };
 
 class EdgeId {
@@ -37,7 +37,6 @@ public:
     constexpr int Index() const noexcept { return value; }
     constexpr bool Fits(int count) const noexcept { return value >= 0 && value < count; }
     constexpr bool operator==(EdgeId other) const noexcept { return value == other.value; }
-    constexpr bool operator!=(EdgeId other) const noexcept { return value != other.value; }
 };
 
 struct EdgeEndpoints {
@@ -49,7 +48,7 @@ struct Path {
     ArraySequence<VertexId> vertices;
     ArraySequence<EdgeId> edges;
 
-    static std::expected<Path, const char*> Create(int edgeCount);
+    static Result<Path> Create(int edgeCount);
 };
 
 struct Predecessor {
@@ -62,7 +61,7 @@ class Graph {
 private:
     struct Vertex {
         TVertex value;
-        std::expected<EdgeId, const char*> lastOutgoing{std::unexpected("Запись не найдена.")};
+        std::optional<EdgeId> lastOutgoing;
 
         explicit Vertex(const TVertex& value);
     };
@@ -80,7 +79,6 @@ private:
     DynamicArray<Edge> edges;
 
     void LinkOutgoing(VertexId owner, EdgeId id) noexcept;
-    std::expected<EdgeId, const char*> AppendEdge(VertexId from, VertexId to, const TEdge& value);
 
 public:
     enum { IsDirected = TDirection::IsDirected };
@@ -91,26 +89,26 @@ public:
     Graph(Graph&&) noexcept = default;
     Graph& operator=(Graph&&) noexcept = default;
 
-    std::expected<Graph, const char*> Clone() const;
+    Result<Graph> Clone() const;
 
-    std::expected<VertexId, const char*> AddVertex(const TVertex& value);
-    std::expected<EdgeId, const char*> AddEdge(VertexId from, VertexId to, const TEdge& value);
+    Result<VertexId> AddVertex(const TVertex& value);
+    Result<EdgeId> AddEdge(VertexId from, VertexId to, const TEdge& value);
 
     int VertexCount() const noexcept;
     int EdgeCount() const noexcept;
 
-    std::expected<const TVertex*, const char*> VertexData(VertexId id) const noexcept;
-    std::expected<const TEdge*, const char*> EdgeData(EdgeId id) const noexcept;
-    std::expected<const EdgeEndpoints*, const char*> Endpoints(EdgeId id) const noexcept;
+    Result<const TVertex*> VertexData(VertexId id) const noexcept;
+    Result<const TEdge*> EdgeData(EdgeId id) const noexcept;
+    Result<const EdgeEndpoints*> Endpoints(EdgeId id) const noexcept;
 
     template <class F>
-    std::expected<void, const char*> ForEachVertex(F&& callback) const;
+    Status ForEachVertex(F&& callback) const;
 
     template <class F>
-    std::expected<void, const char*> ForEachEdge(F&& callback) const;
+    Status ForEachEdge(F&& callback) const;
 
     template <class F>
-    std::expected<void, const char*> ForEachOutgoing(VertexId vertex, F&& callback) const;
+    Status ForEachOutgoing(VertexId vertex, F&& callback) const;
 };
 
 template <class TVertex, class TEdge>

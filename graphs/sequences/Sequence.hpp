@@ -5,15 +5,15 @@
 template <class T>
 class Sequence : public ICollectible<T> {
 public:
-    virtual std::expected<const T*, const char*> Get(int index) const = 0;
+    virtual Result<const T*> Get(int index) const = 0;
 
-    std::expected<const T*, const char*> GetFirst() const {
-        if (this->IsEmpty()) return std::unexpected("Контейнер пуст.");
+    Result<const T*> GetFirst() const {
+        if (this->IsEmpty()) return Fail(ErrorCode::Empty, "Контейнер пуст.");
         return Get(0);
     }
 
-    std::expected<const T*, const char*> GetLast() const {
-        if (this->IsEmpty()) return std::unexpected("Контейнер пуст.");
+    Result<const T*> GetLast() const {
+        if (this->IsEmpty()) return Fail(ErrorCode::Empty, "Контейнер пуст.");
         return Get(this->GetCount() - 1);
     }
 };

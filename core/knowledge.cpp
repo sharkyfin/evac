@@ -1,0 +1,106 @@
+#include "knowledge.hpp"
+
+namespace evac {
+namespace {
+void describe(Memory& memory, const Cell& cell) {
+    memory.known = true;
+    memory.arrow = cell.arrow;
+    memory.landing = cell.tile == Tile::Stair;
+    memory.exit = cell.tile == Tile::Exit || cell.tile == Tile::Pad;
+    memory.pad = cell.tile == Tile::Pad;
+    memory.flight = cell.tile == Tile::Flight;
+}
+}
+Status Knowledge::initialize(const Building& b, bool employee) {
+    Knowledge fresh;
+    fresh.layout = b;
+    fresh.staff = employee;
+    fresh.vertices = b.graph().VertexCount();
+    fresh.links = b.graph().EdgeCount();
+    if (auto s = fresh.nodes.Size(fresh.vertices); !s) return s;
+    if (employee) {
+        fresh.exits = b.exitCount();
+    } else if (auto s = fresh.edges.Size(fresh.links / 8 + (fresh.links % 8 != 0)); !s) {
+        return s;
+    }
+    *this = Move(fresh);
+    return {};
+}
+bool Knowledge::knows(EdgeId e) const {
+    return e.Fits(links) && (staff || (edges.read(e.Index() / 8) & (1u << (e.Index() % 8))));
+}
+bool Knowledge::passable(VertexId v, int tick) const {
+    if (!v.Fits(vertices)) return false;
+    const auto& memory = nodes.read(v.Index());
+    return (staff || memory.known) && memory.avoidUntil <= tick &&
+           !(memory.forbidden && memory.freshness(tick) == Observation::Current);
+}
+Status Knowledge::learn(EdgeId e) {
+    if (!e.Fits(links)) return Fail(ErrorCode::OutOfRange, "Неизвестное ребро.");
+    if (knows(e)) return {};
+    const auto ends = layout->graph().Endpoints(e);
+    if (!ends || !knows((**ends).from) || !knows((**ends).to))
+        return Fail(ErrorCode::NotFound, "Концы ребра ещё неизвестны.");
+    auto slot = edges.edit(e.Index() / 8);
+    if (!slot) return std::unexpected(slot.error());
+    **slot |= 1u << (e.Index() % 8);
+    mapChanged = true;
+    return {};
+}
+Memory Knowledge::recall(VertexId v) const {
+    if (!v.Fits(vertices)) return {};
+    auto memory = nodes.read(v.Index());
+    if (staff) {
+        describe(memory, layout->cell(layout->point(v)));
+        memory.inspected = 15;
+    }
+    return memory;
+}
+Result<Memory*> Knowledge::edit(VertexId v) {
+    if (!v.Fits(vertices)) return Fail(ErrorCode::OutOfRange, "Неизвестная вершина.");
+    return nodes.edit(v.Index());
+}
+Status Knowledge::learnCell(VertexId v, std::optional<bool> blocked, int tick) {
+    if (tick < 0 || tick >= Memory::never) return Fail(ErrorCode::OutOfRange, "Недопустимый такт наблюдения.");
+    auto entry = edit(v);
+    if (!entry) return std::unexpected(entry.error());
+    auto& memory = **entry;
+    if (!staff && !memory.known) {
+        describe(memory, layout->cell(layout->point(v)));
+        exits += memory.exit;
+        mapChanged = true;
+    }
+    if (blocked) {
+        const bool changed = (memory.forbidden && memory.freshness(tick) == Observation::Current) != *blocked;
+        hazardsChanged |= changed;
+        mapChanged |= changed;
+        memory.forbidden = *blocked;
+        memory.observed = tick;
+    }
+    return {};
+}
+Status Knowledge::block(VertexId v, int tick) {
+    return learnCell(v, true, tick);
+}
+Status Knowledge::visit(VertexId v, int tick) {
+    if (tick < 0 || tick >= Memory::never) return Fail(ErrorCode::OutOfRange, "Недопустимый такт посещения.");
+    auto entry = edit(v);
+    if (!entry) return std::unexpected(entry.error());
+    (**entry).visited = tick;
+    return {};
+}
+Status Knowledge::avoid(VertexId v, int until) {
+    if (until < 0 || until >= Memory::never) return Fail(ErrorCode::OutOfRange, "Недопустимый срок обхода.");
+    auto entry = edit(v);
+    if (!entry) return std::unexpected(entry.error());
+    (**entry).avoidUntil = until;
+    return {};
+}
+Status Knowledge::inspect(VertexId v, uint8_t directions) {
+    if (directions > 15 || !knows(v)) return Fail(ErrorCode::InvalidArgument, "Недопустимый осмотр.");
+    auto entry = edit(v);
+    if (!entry) return std::unexpected(entry.error());
+    (**entry).inspected |= directions;
+    return {};
+}
+} // namespace evac

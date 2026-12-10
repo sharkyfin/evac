@@ -1,5 +1,6 @@
 #include <array>
 #include "experiment.hpp"
+#include "perception.hpp"
 #include "algorithms/ShortestPath.hpp"
 #include "algorithms/Traversal.hpp"
 #include <cstdio>
@@ -16,12 +17,13 @@ using namespace evac;
     } while (false)
 
 namespace {
-Building fixture(int w, int h, const char* tiles) {
-    Building b;
-    b.width = w;
-    b.height = h;
-    b.floors = 1;
-    CHECK(b.cells.Resize(w * h));
+Building fixture(int w, int h, const char* tiles, Map map = Map::Hospital) {
+    Layout layout;
+    layout.map = map;
+    layout.width = w;
+    layout.height = h;
+    layout.floors = 1;
+    CHECK(layout.cells.Resize(w * h));
     for (int i = 0; i < w * h; ++i) {
         Tile t = Tile::Floor;
         switch (tiles[i]) {
@@ -41,9 +43,9 @@ Building fixture(int w, int h, const char* tiles) {
             t = Tile::Pad;
             break;
         }
-        b.cells[i].tile = t;
+        layout.cells[i].tile = t;
     }
-    auto built = materialize(Move(b));
+    auto built = materialize(layout);
     CHECK(built);
     return Move(*built);
 }
@@ -69,39 +71,130 @@ void integration() {
     CHECK(heap->distance[1].value == dense->distance[1].value);
     auto path = RestorePath(*heap, VertexId(1));
     CHECK(path && path->vertices.GetCount() == 3 && path->vertices[1] == VertexId(2));
+    auto copy = graph.Clone();
+    CHECK(copy && copy->AddEdge(VertexId(1), VertexId(3), 1));
+    auto throughCopy = BFS(*copy, VertexId(3));
+    auto original = BFS(graph, VertexId(3));
+    CHECK(throughCopy && throughCopy->order.GetCount() == 4);
+    CHECK(original && original->order.GetCount() == 1 && graph.EdgeCount() == 3);
     CHECK(!BFS(graph, VertexId(-1)));
     CHECK(!materialize({}));
+}
+void contracts() {
+    DirectedGraph<int, int> graph;
+    for (int i = 0; i < 5; ++i) CHECK(graph.AddVertex(i));
+    CHECK(graph.AddEdge(VertexId(0), VertexId(1), 4));
+    CHECK(graph.AddEdge(VertexId(0), VertexId(2), 1));
+    CHECK(graph.AddEdge(VertexId(2), VertexId(1), 2));
+    CHECK(graph.AddEdge(VertexId(2), VertexId(3), 9));
+    CHECK(graph.AddEdge(VertexId(3), VertexId(3), 1));
+    auto clone = graph.Clone();
+    CHECK(clone);
+    int edges = 0;
+    CHECK(clone->ForEachOutgoing(VertexId(0), [&](VertexId, EdgeId e) -> Status {
+        CHECK(e == EdgeId(edges++));
+        return {};
+    }));
+    CHECK(edges == 2);
+    CHECK(clone->ForEachOutgoing(VertexId(3), [&](VertexId neighbor, EdgeId e) -> Status {
+        auto ends = clone->Endpoints(e);
+        CHECK(ends && (**ends).from == neighbor && (**ends).to == neighbor);
+        ++edges;
+        return {};
+    }));
+    CHECK(edges == 3);
+    const auto weight = [](int cost) { return cost; };
+    BfsWorkspace bfs;
+    DijkstraWorkspace<int> dijkstra;
+    for (int start : {0, 4, 2, 0}) {
+        auto dense = DijkstraDense(graph, VertexId(start), weight);
+        auto heap = DijkstraHeap(graph, VertexId(start), weight);
+        CHECK(dense && heap);
+        for (int target = 0; target < graph.VertexCount(); ++target) {
+            CHECK(heap->distance[target].known == dense->distance[target].known);
+            CHECK(heap->distance[target].value == dense->distance[target].value);
+        }
+        const auto goal = [](VertexId v) { return v == VertexId(1); };
+        auto route = dijkstra.Nearest(graph, VertexId(start), weight, goal, IgnoreSettledVertex{});
+        CHECK(route && route->vertices.GetCount() == (start == 4 ? 0 : start == 2 ? 2 : 3));
+        CHECK(bfs.Search(graph, VertexId(start), goal));
+        auto hops = bfs.Route(VertexId(1), graph.EdgeCount());
+        CHECK(hops && hops->vertices.GetCount() == (start == 4 ? 0 : 2));
+        if (start == 0) CHECK(route->vertices[1] == VertexId(2) && hops->vertices[1] == VertexId(1));
+    }
+    auto pinned = dijkstra.Nearest(graph, VertexId(0), weight,
+                                   [](VertexId v) { return v == VertexId(1); }, IgnoreSettledVertex{});
+    DirectedGraph<int, int> empty;
+    CHECK(empty.AddVertex(0));
+    CHECK(bfs.Search(empty, VertexId(0), NeverStop{}));
+    auto noPath = bfs.Route(VertexId(1), 0);
+    CHECK(!noPath && noPath.error().code == ErrorCode::OutOfRange);
+    auto shortPath = dijkstra.Nearest(empty, VertexId(0), weight,
+                                      [](VertexId) { return true; }, IgnoreSettledVertex{});
+    CHECK(shortPath && shortPath->vertices.GetCount() == 1 && pinned && pinned->vertices.GetCount() == 3);
+    CHECK(!graph.AddEdge(VertexId(-1), VertexId(0), 1));
+    CHECK(!bfs.Search(empty, VertexId(INT_MAX), NeverStop{}));
+
+    ArraySequence<int> values;
+    auto none = ArraySequence<int>::From(values);
+    CHECK(none && none->IsEmpty());
+    CHECK(values.Append(3) && values.Append(6));
+    auto copy = ArraySequence<int>::From(values);
+    CHECK(copy && copy->GetCount() == 2 && (*copy)[0] == 3 && (*copy)[1] == 6);
+
+    Layout plan{Map::Hospital, 3, 1, 1, {}, {}};
+    CHECK(plan.cells.Resize(3));
+    plan.cells[2].tile = Tile::Exit;
+    auto frozen = materialize(plan);
+    CHECK(frozen);
+    plan.cells[0].tile = Tile::Wall;
+    CHECK(frozen->cell({0, 0, 0}).tile == Tile::Floor);
+    plan.cells[0].tile = Tile::Flight;
+    CHECK(!materialize(plan));
+
+    const Strategy failure{"TestFailure", [](const Exploration&) -> Result<Plan> {
+        return Fail(ErrorCode::InvalidState, "Ошибка тестовой стратегии.");
+    }};
+    auto c = config();
+    c.employees = 0;
+    c.visitors = 0;
+    auto sim = Simulation::create(fixture(20, 1, ".DDDDDDDDDDDDDDDDDDE"), c, failure);
+    CHECK(sim);
+    auto stopped = sim->step();
+    CHECK(!stopped && stopped.error().code == ErrorCode::InvalidState);
+    const int tick = sim->tick();
+    CHECK(!sim->step() && sim->tick() == tick && !sim->schedule({tick, EventType::Alarm, {}}));
 }
 void generation() {
     for (auto map : {Map::Hospital, Map::Bunker, Map::Evolution})
         for (uint32_t seed : {1, 42, 809}) {
             auto b = generate(map, seed), same = generate(map, seed);
-            CHECK(b && same && b->graph.VertexCount() == same->graph.VertexCount());
-            CHECK(b->width == (map == Map::Hospital ? 100 : 80));
-            CHECK(b->height == (map == Map::Hospital ? 70 : map == Map::Bunker ? 60 : 80));
-            CHECK(b->floors == (map == Map::Hospital ? 3 : map == Map::Bunker ? 4 : 8));
+            CHECK(b && same && b->graph().VertexCount() == same->graph().VertexCount());
+            CHECK(b->width() == (map == Map::Hospital ? 100 : 80));
+            CHECK(b->height() == (map == Map::Hospital ? 70 : map == Map::Bunker ? 60 : 80));
+            CHECK(b->floors() == (map == Map::Hospital ? 3 : map == Map::Bunker ? 4 : 8));
             int scanned = 0;
-            CHECK(b->graph.ForEachEdge([&](EdgeId e, VertexId v, VertexId n) -> Status {
+            CHECK(b->graph().ForEachEdge([&](EdgeId e, VertexId v, VertexId n) -> Status {
                 Point a = b->point(v), z = b->point(n);
                 CHECK(std::abs(a.x - z.x) + std::abs(a.y - z.y) == 1 && std::abs(b->climb(a, z)) <= 2);
                 CHECK(!solid(b->tile(v)) && !solid(b->tile(n)));
                 if (a.floor != z.floor)
                     CHECK(stair(b->tile(v)) && stair(b->tile(n)) && std::abs(b->climb(a, z)) == 1);
-                auto weight = b->graph.EdgeData(e);
+                auto weight = b->graph().EdgeData(e);
                 CHECK(weight && **weight > 0);
                 ++scanned;
                 return {};
             }));
-            CHECK(scanned == b->graph.EdgeCount());
-            for (int i = 0; i < b->cells.GetSize(); ++i)
-                CHECK(b->cells[i].tile == same->cells[i].tile && b->cells[i].vertex == same->cells[i].vertex);
+            CHECK(scanned == b->graph().EdgeCount());
+            for (int i = 0; i < b->cells().GetSize(); ++i)
+                CHECK(b->cells()[i].tile == same->cells()[i].tile && b->cells()[i].vertex == same->cells()[i].vertex);
         }
     CHECK(!generate(Map(3), 1));
     auto b = fixture(2, 1, ".E");
     auto c = config(0);
-    CHECK(!Simulation::create(b, c, Strategy::Reactive));
+    CHECK(!Simulation::create(b, c, reactive));
     c.people = 2;
-    CHECK(!Simulation::create(b, c, Strategy::Reactive));
+    CHECK(!Simulation::create(b, c, reactive));
     c.people = 1;
     c.fov = -1;
     CHECK(!validate(c));
@@ -111,13 +204,13 @@ void stairs() {
         auto building = generate(map, 42);
         CHECK(building);
         const auto& b = *building;
-        CHECK(b.wells.GetSize() == 4);
-        for (int i = 0; i < b.wells.GetSize(); ++i)
-            for (int floor = 0; floor + 1 < b.floors; ++floor) {
-                const auto& well = b.wells[i];
+        CHECK(b.wells().GetSize() == 4);
+        for (int i = 0; i < b.wells().GetSize(); ++i)
+            for (int floor = 0; floor + 1 < b.floors(); ++floor) {
+                const auto& well = b.wells()[i];
                 auto low = b.cell(well.at(-1, 0, floor)).vertex,
                      high = b.cell(well.at(1, 0, floor + 1)).vertex;
-                auto tree = DijkstraHeap(b.graph, low, [](int value) { return value; });
+                auto tree = DijkstraHeap(b.graph(), low, [](int value) { return value; });
                 CHECK(tree);
                 auto route = RestorePath(*tree, high);
                 CHECK(route && route->edges.GetCount() == 14);
@@ -128,7 +221,7 @@ void stairs() {
                     CHECK(b.climb(a, z) >= 0 && b.climb(a, z) <= 2);
                     if (b.cell(a).tile == Tile::Flight) {
                         int degree = 0;
-                        CHECK(b.graph.ForEachOutgoing(route->vertices[j - 1],
+                        CHECK(b.graph().ForEachOutgoing(route->vertices[j - 1],
                                                       [&](VertexId n, EdgeId) -> Status {
                                                           CHECK(stair(b.tile(n)));
                                                           ++degree;
@@ -138,19 +231,19 @@ void stairs() {
                     }
                 }
                 // На верхнем этаже окно в перекрытии свободно от мебели и горизонтального пути.
-                CHECK(b.cell(well.at(-1, 2, b.floors - 1)).tile == Tile::Shaft);
+                CHECK(b.cell(well.at(-1, 2, b.floors() - 1)).tile == Tile::Shaft);
                 if (i || floor)
                     continue;
                 for (bool descend : {false, true}) {
                     WorldState world;
-                    CHECK(world.cells.Resize(b.graph.VertexCount()));
+                    CHECK(world.initialize(b));
                     DynamicArray<Agent> people;
                     CHECK(people.Resize(1));
                     auto& a = people[0];
-                    a.at = descend ? high : low;
+                    a.motion.at = descend ? high : low;
                     a.traits.speed = 100;
                     CHECK(initializeKnowledge(b, a));
-                    world.cells[a.at.Index()].occupant = a.id;
+                    world.cells[a.motion.at.Index()].occupant = a.id;
                     Config c;
                     Counters stats;
                     Movement move{b, c, world, people, stats, 0};
@@ -158,16 +251,16 @@ void stairs() {
                         auto target = route->vertices[descend ? route->vertices.GetCount() - 1 - j : j];
                         DynamicArray<Intent> intents;
                         CHECK(intents.Append({a.id, target, 1}));
-                        CHECK(move.resolve(intents));
-                        CHECK(a.to == target && a.duration == b.cost(b.point(a.at), b.point(target)));
-                        auto source = a.at;
-                        while (a.to) {
+                        CHECK(move.resolveIntents(intents));
+                        CHECK(a.destination() == target && a.motion.transit->duration == b.cost(b.point(a.motion.at), b.point(target)));
+                        auto source = a.motion.at;
+                        while (a.destination()) {
                             CHECK(world.cells[source.Index()].occupant == a.id);
-                            move.advance(a);
+                            CHECK(move.advanceTransit(a));
                         }
-                        CHECK(a.at == target && !world.cells[source.Index()].occupant);
+                        CHECK(a.motion.at == target && !world.cells[source.Index()].occupant);
                     }
-                    CHECK(a.distance == 116 && a.at == (descend ? low : high));
+                    CHECK(a.metrics.distance == 116 && a.motion.at == (descend ? low : high));
                 }
             }
     }
@@ -179,7 +272,7 @@ void perception() {
                      "..D..."
                      "......");
     Conditions world;
-    CHECK(world.Resize(b.graph.VertexCount()));
+    CHECK(world.Resize(b.graph().VertexCount()));
     Point a{1, 1, 0};
     CHECK(!visible(b, world, a, {3, 1, 0}, 0, 6, 120)); // За стеной
     CHECK(!visible(b, world, a, {2, 2, 0}, 0, 6, 120)); // Касание угла
@@ -195,93 +288,107 @@ void perception() {
     CHECK(people.Resize(1));
     auto& agent = people[0];
     agent.traits.familiarity = Familiarity::Stranger;
-    agent.at = b.cell({0, 2, 0}).vertex;
+    agent.motion.at = b.cell({0, 2, 0}).vertex;
     CHECK(initializeKnowledge(b, agent));
     CHECK(agent.knowledge.exits == 0);
     auto c = config();
     CHECK(observe(b, world, people, agent, 1, c));
-    CHECK(agent.knowledge.nodes[door.Index()].forbidden);
+    CHECK(agent.knowledge.recall(door).forbidden);
     world[door.Index()].closed = false;
-    agent.heading = 2;
+    agent.motion.heading = 2;
     CHECK(observe(b, world, people, agent, 2, c));
-    CHECK(agent.knowledge.nodes[door.Index()].forbidden);
-    agent.heading = 0;
+    CHECK(agent.knowledge.recall(door).forbidden);
+    agent.motion.heading = 0;
     CHECK(observe(b, world, people, agent, 3, c));
-    CHECK(!agent.knowledge.nodes[door.Index()].forbidden);
+    CHECK(!agent.knowledge.recall(door).forbidden);
     c.vision = 2;
     CHECK(observe(b, world, people, agent, 4, c));
     int clear = agent.knowledge.visible.GetSize();
-    world[agent.at.Index()].smoke = true;
+    world[agent.motion.at.Index()].smoke = true;
     CHECK(observe(b, world, people, agent, 5, c));
     CHECK(agent.knowledge.visible.GetSize() < clear);
 }
 void routing() {
     auto b = fixture(6, 1, "E..D.E");
     Agent a;
-    a.at = VertexId(1);
+    a.motion.at = VertexId(1);
     CHECK(initializeKnowledge(b, a));
     Counters counts;
-    KnownGraph view(b.graph, a.knowledge);
-    CHECK(decide(view, a, Strategy::Frontier, true, 0, counts));
-    CHECK(a.path.vertices.GetCount() == 2 && a.path.vertices[1] == VertexId(0));
-    a.knowledge.nodes[0].forbidden = true;
-    a.knowledge.nodes[0].exit = false;
-    CHECK(decide(view, a, Strategy::Frontier, true, 1, counts));
-    CHECK(a.path.vertices.GetCount() == 5 && a.path.vertices[4] == VertexId(5));
-    a.knowledge.nodes[2].forbidden = true;
-    CHECK(decide(view, a, Strategy::Reactive, true, 2, counts));
-    CHECK(a.path.vertices.GetCount() == 0);
+    SearchWorkspace search;
+    CHECK(planRoute(a, frontier, true, 0, counts, search));
+    CHECK(a.navigation.path.vertices.GetCount() == 2 && a.navigation.path.vertices[1] == VertexId(0));
+    CHECK(a.knowledge.block(VertexId(0), 1));
+    CHECK(planRoute(a, frontier, true, 1, counts, search));
+    CHECK(a.navigation.path.vertices.GetCount() == 5 && a.navigation.path.vertices[4] == VertexId(5));
+    CHECK(a.knowledge.block(VertexId(2), 3));
+    CHECK(planRoute(a, reactive, true, 2, counts, search));
+    CHECK(a.navigation.path.vertices.GetCount() == 0);
     Agent stranger;
-    stranger.at = VertexId(1);
+    stranger.motion.at = VertexId(1);
     stranger.traits.familiarity = Familiarity::Stranger;
     CHECK(initializeKnowledge(b, stranger));
-    KnownGraph local(b.graph, stranger.knowledge);
-    auto reached = BFS(local, stranger.at);
+    KnownGraph local(stranger.knowledge);
+    auto reached = BFS(local, stranger.motion.at);
     CHECK(reached && reached->order.GetCount() == 1 && !local.EdgeData(EdgeId(0)));
+    CHECK(!local.point(VertexId(5)) && !local.point(VertexId(INT_MAX)));
+    CHECK(!stranger.knowledge.learn(EdgeId(4)) && !local.EdgeData(EdgeId(4)));
     // Обеим политикам известен один и тот же коридор. Frontier планирует до дальнего
     // непросмотренного поворота, Reactive выбирает ровно один соседний шаг.
     for (int i = 0; i < 4; i++) {
-        auto& m = stranger.knowledge.nodes[i];
-        m.known = true;
-        m.inspected = i == 3 ? 7 : 15;
+        CHECK(stranger.knowledge.learnCell(VertexId(i)));
+        CHECK(stranger.knowledge.inspect(VertexId(i), i == 3 ? 7 : 15));
     }
+    CHECK(stranger.knowledge.block(VertexId(0), 0));
     for (int i = 0; i < 3; i++)
-        stranger.knowledge.learn(EdgeId(i));
-    CHECK(decide(local, stranger, Strategy::Reactive, true, 3, counts));
-    CHECK(stranger.path.edges.GetCount() == 1);
-    stranger.forgetRoute();
-    CHECK(decide(local, stranger, Strategy::Frontier, true, 3, counts));
-    CHECK(stranger.path.vertices.GetCount() == 3 && stranger.path.vertices[2] == VertexId(3));
-    stranger.forgetRoute();
-    stranger.knowledge.nodes[3].inspected = 15;
-    CHECK(decide(local, stranger, Strategy::Frontier, true, 4, counts));
-    CHECK(stranger.path.vertices.GetCount() == 0);
+        CHECK(stranger.knowledge.learn(EdgeId(i)));
+    CHECK(planRoute(stranger, reactive, true, 3, counts, search));
+    CHECK(stranger.navigation.path.edges.GetCount() == 1);
+    stranger.navigation.clear();
+    CHECK(planRoute(stranger, frontier, true, 3, counts, search));
+    CHECK(stranger.navigation.path.vertices.GetCount() == 3 && stranger.navigation.path.vertices[2] == VertexId(3));
+    stranger.navigation.clear();
+    CHECK(stranger.knowledge.inspect(VertexId(3), 15));
+    CHECK(planRoute(stranger, frontier, true, 4, counts, search));
+    CHECK(stranger.navigation.path.vertices.GetCount() == 0);
 }
 void occupancy(const Simulation& s) {
     int reservations = 0;
     for (int i = 0; i < s.state().cells.GetSize(); i++)
         reservations += s.state().cells[i].occupant.has_value();
     int expected = 0;
+    DynamicArray<int> stairUsers;
+    CHECK(stairUsers.Resize(s.layout().passageCount()));
     for (int i = 0; i < s.agents().GetSize(); i++) {
         const auto& a = s.agents()[i];
-        if (a.released >= 0)
+        CHECK(a.navigation.cursor >= 0 && a.navigation.cursor <= a.navigation.path.vertices.GetCount());
+        if (a.metrics.evacuationTick >= 0) {
+            CHECK(!a.moving() && a.state == State::Evacuated);
             continue;
-        CHECK(s.state().cells[a.at.Index()].occupant == AgentId(i));
+        }
+        const auto& source = s.layout().cell(s.layout().point(a.motion.at));
+        if (source.tile == Tile::Flight) ++stairUsers[int(source.passage)];
+        CHECK(s.state().cells[a.motion.at.Index()].occupant == AgentId(i));
         ++expected;
-        if (a.to) {
-            CHECK(*a.to != a.at);
-            CHECK(s.state().cells[a.to->Index()].occupant == AgentId(i));
+        if (a.destination()) {
+            CHECK(*a.destination() != a.motion.at);
+            CHECK(a.motion.transit->remaining > 0 && a.motion.transit->remaining <= a.motion.transit->duration);
+            const auto& target = s.layout().cell(s.layout().point(*a.destination()));
+            if (source.tile != Tile::Flight && target.tile == Tile::Flight)
+                ++stairUsers[int(target.passage)];
+            CHECK(s.state().cells[a.destination()->Index()].occupant == AgentId(i));
             ++expected;
         }
     }
     CHECK(reservations == expected);
+    for (int i = 0; i < stairUsers.GetSize(); ++i)
+        CHECK(stairUsers[i] == std::abs(s.state().passages[i].flow));
 }
 // Два коридора с единственной общей лестницей. Нет указателей, спавн
 // только в дальнем конце исходного этажа, выход на противоположном.
 Building stairFixture(bool down) {
     auto source = generate(Map::Hospital, 7);
     CHECK(source);
-    Building layout;
+    Layout layout;
     layout.width = 14;
     layout.height = 9;
     layout.floors = 2;
@@ -295,7 +402,7 @@ Building stairFixture(bool down) {
             layout.cells[layout.index({x, 1, f})].tile = f == int(down) && x >= 8 ? Tile::Floor : Tile::Door;
         for (int d = 0; d <= well.run + 1; ++d)
             for (int lane = -2; lane <= 2; ++lane) {
-                const auto& part = source->cell(source->wells[0].at(lane, d, f));
+                const auto& part = source->cell(source->wells()[0].at(lane, d, f));
                 auto& c = layout.cells[layout.index(well.at(lane, d, f))];
                 if (d == 0)
                     continue;
@@ -305,16 +412,16 @@ Building stairFixture(bool down) {
         layout.cells[layout.index(well.at(f ? 1 : -1, 0, f))].tile = Tile::Stair;
     }
     layout.cells[layout.index({12, 1, int(!down)})].tile = Tile::Exit;
-    auto built = materialize(Move(layout));
+    auto built = materialize(layout);
     CHECK(built);
     return Move(*built);
 }
 void evacuation() {
     for (bool down : {false, true}) {
         auto b = stairFixture(down);
-        const auto& well = b.wells[0];
+        const auto& well = b.wells()[0];
         const auto low = b.cell(well.at(-1, 0, 0)).vertex, high = b.cell(well.at(1, 0, 1)).vertex;
-        for (auto policy : {Strategy::Reactive, Strategy::Frontier})
+        for (auto policy : {reactive, frontier})
             for (auto role : {Familiarity::Stranger, Familiarity::Visitor, Familiarity::Employee}) {
                 auto c = config(1);
                 c.employees = role == Familiarity::Employee ? 100 : 0;
@@ -325,26 +432,26 @@ void evacuation() {
                 CHECK(s);
                 auto& a = s->agents()[0];
                 if (!c.employees) {
-                    CHECK(!a.knowledge.nodes[low.Index()].known && !a.knowledge.nodes[high.Index()].known);
+                    CHECK(!a.knowledge.recall(low).known && !a.knowledge.recall(high).known);
                     CHECK(a.knowledge.exits == 0);
                 }
                 int steps = 0, changes = 0;
                 while (!s->finished()) {
-                    auto old = a.at;
+                    auto old = a.motion.at;
                     CHECK(s->step());
                     occupancy(*s);
-                    if (a.at == old)
+                    if (a.motion.at == old)
                         continue;
-                    steps += b.tile(a.at) == Tile::Flight;
-                    changes += b.point(old).floor != b.point(a.at).floor;
-                    CHECK(std::abs(b.climb(b.point(old), b.point(a.at))) <= 2);
-                    CHECK(a.knowledge.nodes[a.at.Index()].visited != Memory::never);
+                    steps += b.tile(a.motion.at) == Tile::Flight;
+                    changes += b.point(old).floor != b.point(a.motion.at).floor;
+                    CHECK(std::abs(b.climb(b.point(old), b.point(a.motion.at))) <= 2);
+                    CHECK(a.knowledge.recall(a.motion.at).visited != Memory::never);
                 }
                 CHECK(s->rescued() == 1 && changes == 1 && steps == 13);
-                CHECK(a.knowledge.nodes[low.Index()].known && a.knowledge.nodes[high.Index()].known);
-                CHECK(b.point(a.at).level() == int(!down) && b.tile(a.at) == Tile::Exit);
+                CHECK(a.knowledge.recall(low).known && a.knowledge.recall(high).known);
+                CHECK(b.point(a.motion.at).level() == int(!down) && b.tile(a.motion.at) == Tile::Exit);
             }
-        for (auto policy : {Strategy::Reactive, Strategy::Frontier}) {
+        for (auto policy : {reactive, frontier}) {
             auto c = config(5);
             c.limit = 1500;
             auto s = Simulation::create(b, c, policy);
@@ -355,7 +462,7 @@ void evacuation() {
                 occupancy(*s);
                 int onStairs = 0;
                 for (int i = 0; i < c.people; ++i)
-                    onStairs += b.tile(s->agents()[i].at) == Tile::Flight;
+                    onStairs += b.tile(s->agents()[i].motion.at) == Tile::Flight;
                 if (onStairs > peak)
                     peak = onStairs;
             }
@@ -365,7 +472,7 @@ void evacuation() {
         // отступает, дожидается выхода первого и проходит в обратную сторону.
         WorldState state;
         state.alarm = true;
-        CHECK(state.cells.Resize(b.graph.VertexCount()));
+        CHECK(state.initialize(b));
         DynamicArray<Agent> people;
         CHECK(people.Resize(2));
         auto c = config(2);
@@ -374,23 +481,23 @@ void evacuation() {
         for (int i = 0; i < 2; ++i) {
             auto& a = people[i];
             a.id = AgentId(i);
-            a.at = i ? high : low;
+            a.motion.at = i ? high : low;
             a.traits.speed = 120;
             CHECK(initializeKnowledge(b, a));
-            state.cells[a.at.Index()].occupant = a.id;
+            state.cells[a.motion.at.Index()].occupant = a.id;
         }
         int crossed = 0;
         for (; movement.clock < 600 && crossed != 3; ++movement.clock) {
             DynamicArray<Intent> intents;
             for (int i = 0; i < 2; ++i) {
                 auto& a = people[i];
-                movement.advance(a);
+                CHECK(movement.advanceTransit(a));
                 if (a.moving())
                     continue;
-                if (a.at == (i ? low : high))
+                if (a.motion.at == (i ? low : high))
                     crossed |= 1 << i;
                 if (crossed & (1 << i)) {
-                    if (b.tile(a.at) == Tile::Stair) {
+                    if (b.tile(a.motion.at) == Tile::Stair) {
                         auto exit = b.cell(well.at(0, 0, i ? 0 : 1)).vertex;
                         if (state.cells[exit.Index()].occupant)
                             exit = b.cell(well.at(i ? -2 : 2, 0, i ? 0 : 1)).vertex;
@@ -399,59 +506,59 @@ void evacuation() {
                     continue;
                 }
                 CHECK(observe(b, state.cells, people, a, movement.clock, c));
-                if (b.tile(a.at) == Tile::Flight) {
-                    KnownGraph g(b.graph, a.knowledge, movement.clock);
-                    CHECK(decide(g, a, Strategy::Frontier, true, movement.clock, stats));
-                    CHECK(a.cursor < a.path.vertices.GetCount());
-                    CHECK(intents.Append({a.id, a.path.vertices[a.cursor], 5}));
+                if (b.tile(a.motion.at) == Tile::Flight) {
+                    SearchWorkspace search;
+                    CHECK(planRoute(a, frontier, true, movement.clock, stats, search));
+                    CHECK(a.navigation.cursor < a.navigation.path.vertices.GetCount());
+                    CHECK(intents.Append({a.id, a.navigation.path.vertices[a.navigation.cursor], 5}));
                 } else {
-                    auto target = b.tile(a.at) == Tile::Stair ? b.cell(well.at(i ? 1 : -1, 1, 0)).vertex
+                    auto target = b.tile(a.motion.at) == Tile::Stair ? b.cell(well.at(i ? 1 : -1, 1, 0)).vertex
                                                               : (i ? high : low);
                     CHECK(intents.Append({a.id, target, uint32_t(i == int(down) ? 2 : 1)}));
                 }
             }
-            CHECK(movement.resolve(intents));
-            CHECK(people[0].at != people[1].at);
+            CHECK(movement.resolveIntents(intents));
+            CHECK(people[0].motion.at != people[1].motion.at);
             for (int i = 0; i < 2; ++i) {
                 const auto& a = people[i];
-                CHECK(state.cells[a.at.Index()].occupant == a.id);
-                if (a.to)
-                    CHECK(state.cells[a.to->Index()].occupant == a.id);
+                CHECK(state.cells[a.motion.at.Index()].occupant == a.id);
+                if (a.destination())
+                    CHECK(state.cells[a.destination()->Index()].occupant == a.id);
             }
         }
         CHECK(crossed == 3 && stats.conflicts > 0 &&
-              state.cells[b.cell(b.point(low)).passage.Index()].flow == 0);
+              state.passages[int(b.cell(b.point(low)).passage)].flow == 0);
     }
 }
 void movement() {
     auto b = fixture(3, 1, ".DE");
-    auto s = Simulation::create(b, config(), Strategy::Frontier);
+    auto s = Simulation::create(b, config(), frontier);
     CHECK(s);
     CHECK(s->step());
     const auto& a = s->agents()[0];
-    CHECK(a.to && *a.to == VertexId(1));
+    CHECK(a.destination() && *a.destination() == VertexId(1));
     int time = (600 + a.traits.speed - 1) / a.traits.speed;
-    CHECK(a.duration == time);
+    CHECK(a.motion.transit->duration == time);
     CHECK(!s->schedule({0, EventType::Alarm, {}}));
     CHECK(!s->schedule({1, EventType::Smoke, VertexId(-1)}));
     CHECK(!s->schedule({1, EventType::CloseExit, VertexId(1)}));
     CHECK(s->schedule({1, EventType::Block, VertexId(1)}));
     CHECK(s->step());
     occupancy(*s);
-    CHECK(!a.moving() && a.at == VertexId(0) && !s->state().cells[1].occupant);
+    CHECK(!a.moving() && a.motion.at == VertexId(0) && !s->state().cells[1].occupant);
     CHECK(s->schedule({2, EventType::Unblock, VertexId(1)}));
     while (!s->finished()) {
         CHECK(s->step());
         occupancy(*s);
     }
-    CHECK(s->rescued() == 1 && a.released >= 2 + 2 * time);
+    CHECK(s->rescued() == 1 && a.metrics.evacuationTick >= 2 + 2 * time);
     auto line = fixture(2, 1, ".E");
-    auto run = Simulation::create(line, config(), Strategy::Reactive);
+    auto run = Simulation::create(line, config(), reactive);
     CHECK(run);
     CHECK(run->schedule({0, EventType::Ignite, VertexId(0)}));
     while (!run->finished())
         CHECK(run->step());
-    CHECK(run->rescued() == 1 && run->agents()[0].released == (600 + run->agents()[0].traits.speed - 1) /
+    CHECK(run->rescued() == 1 && run->agents()[0].metrics.evacuationTick == (600 + run->agents()[0].traits.speed - 1) /
                                                                   run->agents()[0].traits.speed);
     int end = run->tick();
     CHECK(run->step() && run->tick() == end);
@@ -465,7 +572,7 @@ void conflicts() {
         CHECK(people.Resize(2));
         for (int i = 0; i < 2; i++) {
             people[i].id = AgentId(i);
-            people[i].at = VertexId(i * 2);
+            people[i].motion.at = VertexId(i * 2);
             world.cells[i * 2].occupant = AgentId(i);
             CHECK(initializeKnowledge(b, people[i]));
         }
@@ -478,8 +585,8 @@ void conflicts() {
             people[id].traits.speed = 100;
             CHECK(intents.Append({AgentId(id), VertexId(1), uint32_t(id + 1)}));
         }
-        CHECK(movement.resolve(intents));
-        CHECK(people[1].to == VertexId(1) && !people[0].to);
+        CHECK(movement.resolveIntents(intents));
+        CHECK(people[1].destination() == VertexId(1) && !people[0].destination());
         CHECK(world.cells[2].occupant == AgentId(1) && world.cells[1].occupant == AgentId(1) &&
               stats.conflicts == 1);
     }
@@ -492,47 +599,46 @@ void conflicts() {
         Counters stats;
         for (int i = 0; i < 2; ++i) {
             auto& a = people[i];
-            a.at = VertexId(i);
+            a.motion.at = VertexId(i);
             a.id = AgentId(i);
             a.traits.speed = 100;
             CHECK(initializeKnowledge(b, a));
             world.cells[i].occupant = AgentId(i);
         }
         world.cells[2].fire = obstruct;
-        people[0].wait = 4;
+        people[0].motion.blockedTicks = 4;
         people[0].traits.selfishness = 95;
         auto& victim = people[1];
         auto path = Path::Create(1);
         CHECK(path);
-        victim.path = Move(*path);
-        victim.cursor = 1;
+        victim.navigation.path = Move(*path);
+        victim.navigation.cursor = 1;
         DynamicArray<Intent> intents;
         CHECK(intents.Append({AgentId(0), VertexId(1), 100}));
         CHECK(intents.Append({AgentId(1), VertexId(0), 0}));
         Movement movement{b, c, world, people, stats, 0};
-        CHECK(movement.resolve(intents));
+        CHECK(movement.resolveIntents(intents));
         CHECK(!people[0].moving() && stats.attempts == 1 && stats.pushes == int(!obstruct));
         if (obstruct) {
-            CHECK(!victim.to && world.cells[1].occupant == AgentId(1));
+            CHECK(!victim.destination() && world.cells[1].occupant == AgentId(1));
             continue;
         }
-        CHECK(victim.to == VertexId(2) && victim.at == VertexId(1) && victim.state == State::Stumble);
-        CHECK(victim.path.vertices.GetCount() == 0 && world.cells[1].occupant == AgentId(1) &&
+        CHECK(victim.destination() == VertexId(2) && victim.motion.at == VertexId(1) && victim.state == State::Stumble);
+        CHECK(victim.navigation.path.vertices.GetCount() == 0 && world.cells[1].occupant == AgentId(1) &&
               world.cells[2].occupant == AgentId(1));
         while (victim.moving())
-            movement.advance(victim);
-        CHECK(victim.at == VertexId(2) && world.cells[1].occupant == std::nullopt && victim.ready > 0);
+            CHECK(movement.advanceTransit(victim));
+        CHECK(victim.motion.at == VertexId(2) && world.cells[1].occupant == std::nullopt && victim.motion.readyAt > 0);
         intents[0].target = VertexId(3);
-        CHECK(!movement.resolve(intents));
+        CHECK(!movement.resolveIntents(intents));
     }
 }
 void events() {
-    auto b = fixture(9, 1, "E+.H.H.H.");
+    auto b = fixture(9, 1, "E+.H.H.H.", Map::Evolution);
     auto c = config(4);
     c.map = Map::Evolution;
-    b.map = c.map;
     c.capacity = 1;
-    auto s = Simulation::create(b, c, Strategy::Frontier);
+    auto s = Simulation::create(b, c, frontier);
     CHECK(s);
     CHECK(s->schedule({0, EventType::CloseExit, VertexId(0)}));
     CHECK(s->schedule({0, EventType::OpenExit, VertexId(0)}));
@@ -548,7 +654,127 @@ void events() {
     CHECK(!s->state().helicopter && s->state().passengers == 1 && s->rescued() == before + 1);
     CHECK(s->step() && s->rescued() == before + 1);
     occupancy(*s);
+
+    CHECK(!s->schedule({s->tick(), EventType::Spread, VertexId(0), 255}));
+
+    auto corridor = fixture(9, 1, "E...D....");
+    auto fireConfig = config();
+    fireConfig.alarmTick = 200;
+    auto fire = Simulation::create(corridor, fireConfig, reactive);
+    CHECK(fire);
+    CHECK(fire->schedule({0, EventType::Block, VertexId(4)}));
+    CHECK(fire->schedule({0, EventType::Ignite, VertexId(3)}));
+    while (fire->tick() <= 120) {
+        CHECK(fire->step());
+        occupancy(*fire);
+        if (fire->tick() == 41) CHECK(fire->state().cells[2].fire && !fire->state().cells[1].fire);
+    }
+    CHECK(fire->state().cells[0].fire);
+    CHECK(!fire->state().cells[4].fire && !fire->state().cells[5].smoke);
 }
+void scenario() {
+    auto b = fixture(5, 1, ".DDDE");
+    DynamicArray<Event> input;
+    CHECK(input.Append({0, EventType::Block, VertexId(1)}));
+    CHECK(input.Append({0, EventType::Unblock, VertexId(1)}));
+    auto source = Scenario::create(b, config(), input);
+    CHECK(source && source->population().GetSize() == 1);
+    input[1].target = VertexId(0);
+    CHECK(!Scenario::create(b, config(), input));
+
+    auto a = Simulation::create(*source, reactive);
+    auto f = Simulation::create(*source, frontier);
+    CHECK(a && f && &a->layout().graph() == &f->layout().graph());
+    CHECK(a->schedule({0, EventType::Block, VertexId(1)}));
+    CHECK(a->schedule({0, EventType::Ignite, VertexId(3)}));
+    CHECK(a->step() && f->step());
+    CHECK(a->state().cells[1].closed && !f->state().cells[1].closed);
+    CHECK(a->state().cells[3].fire && !f->state().cells[3].fire);
+    CHECK(a->script().GetSize() == 6 && a->script()[5].type == EventType::Spread);
+    CHECK(f->script().GetSize() == 3 && source->schedule().entries().GetSize() == 3);
+
+    auto replay = Simulation::create(*source, frontier);
+    CHECK(replay && replay->tick() == 0 && !replay->state().alarm);
+    CHECK(replay->step() && csvRow(*replay, 0) == csvRow(*f, 0));
+    CHECK(replay->agents()[0].destination() == f->agents()[0].destination());
+    auto moved = Move(*source);
+    CHECK(!Simulation::create(*source, frontier) && Simulation::create(moved, frontier));
+
+    WorldState world;
+    EventSchedule schedule;
+    CHECK(!applyHazard(b, world, schedule, {0, EventType::Smoke, VertexId(1)}));
+    CHECK(world.initialize(b));
+    CHECK(!applyHazard(b, world, schedule, {0, EventType::Block, VertexId(-1)}));
+    CHECK(world.affected.IsEmpty());
+}
+
+void knowledge() {
+    // Границы страниц и групп, включая неполную последнюю страницу рёбер.
+    Layout layout;
+    layout.width = 16386;
+    layout.height = layout.floors = 1;
+    CHECK(layout.cells.Resize(layout.width));
+    layout.cells[layout.width - 1].tile = Tile::Exit;
+    auto b = materialize(layout);
+    CHECK(b);
+    Knowledge k;
+    CHECK(k.initialize(*b, false));
+    for (int i : {0, 31, 32, 511, 512, 1023, 1024, 16383, 16384}) {
+        CHECK(!k.knows(EdgeId(i)));
+        CHECK(k.learnCell(VertexId(i)) && k.learnCell(VertexId(i + 1)));
+        CHECK(k.learn(EdgeId(i)) && k.knows(EdgeId(i)));
+        CHECK(k.visit(VertexId(i), i));
+    }
+    CHECK(k.exits == 1 && !k.knows(EdgeId(1)) && !k.knows(VertexId(1000)));
+    CHECK(k.visitedAt(VertexId(31)) == 31 && k.visitedAt(VertexId(32)) == 32);
+    CHECK(k.observedAt(VertexId(-1)) == Memory::never && k.visitedAt(VertexId(INT_MAX)) == Memory::never);
+    CHECK(!k.visit(VertexId(0), Memory::never) && !k.block(VertexId(0), -1));
+    CHECK(!k.inspect(VertexId(0), 16) && !k.avoid(VertexId(0), 65536));
+    CHECK(k.inspect(VertexId(0), 2) && k.inspect(VertexId(0), 1) && k.recall(VertexId(0)).inspected == 3);
+    CHECK(k.block(VertexId(0), 1) && !k.passable(VertexId(0), 300) && k.passable(VertexId(0), 301));
+    CHECK(k.visible.Append(VertexId(0)));
+    CHECK(k.initialize(*b, true) && k.visible.IsEmpty() && k.knows(VertexId(1000)));
+    CHECK(k.visitedAt(VertexId(31)) == Memory::never && k.passable(VertexId(0), 1));
+    CHECK(k.initialize(*b, false) && !k.knows(EdgeId(0)) && !k.knows(VertexId(0)) && !k.exits);
+}
+
+void strategy() {
+    auto b = fixture(4, 1, "...E");
+    Agent a;
+    a.traits.familiarity = Familiarity::Stranger;
+    a.motion.at = VertexId(0);
+    CHECK(initializeKnowledge(b, a));
+    Counters stats;
+    SearchWorkspace search;
+    const Strategy step{"Step", [](const Exploration&) -> Result<Plan> {
+        return LocalStep{VertexId(1), EdgeId(0)};
+    }};
+    CHECK(!planRoute(a, step, true, 0, stats, search)); // Ребро существует только на полной карте.
+    CHECK(a.navigation.path.vertices.IsEmpty() && !a.navigation.cursor);
+    CHECK(a.knowledge.learnCell(VertexId(1)) && a.knowledge.learn(EdgeId(0)));
+    CHECK(a.knowledge.avoid(VertexId(1), 5));
+    CHECK(!planRoute(a, step, true, 4, stats, search));
+    CHECK(planRoute(a, step, true, 5, stats, search));
+    CHECK(a.navigation.path.edges.GetCount() == 1 && a.navigation.cursor == 1);
+    a.navigation.clear();
+    const Strategy path{"Path", [](const Exploration& input) -> Result<Plan> {
+        auto p = Path::Create(2);
+        if (!p) return std::unexpected(p.error());
+        p->vertices[0] = input.at;
+        p->vertices[1] = VertexId(1);
+        p->vertices[2] = VertexId(2);
+        p->edges[0] = EdgeId(0);
+        p->edges[1] = EdgeId(1);
+        return p;
+    }};
+    CHECK(!planRoute(a, path, true, 6, stats, search));
+    CHECK(a.knowledge.learnCell(VertexId(2), true, 7) && a.knowledge.learn(EdgeId(1)));
+    CHECK(!planRoute(a, path, true, 7, stats, search));
+    CHECK(a.navigation.path.vertices.IsEmpty() && !a.navigation.cursor);
+    CHECK(planRoute(a, path, true, 307, stats, search));
+    CHECK(a.navigation.path.edges.GetCount() == 2 && stats.bfs == 0 && stats.dijkstra == 0);
+}
+
 void experiment() {
     auto b = generate(Map::Bunker, 17);
     CHECK(b);
@@ -560,12 +786,14 @@ void experiment() {
     c.alarmTick = 20;
     c.selfish = 100;
     c.limit = 600;
-    auto a = Simulation::create(*b, c, Strategy::Reactive), f = Simulation::create(*b, c, Strategy::Frontier),
-         replay = Simulation::create(*b, c, Strategy::Frontier);
+    auto shared = Scenario::create(*b, c);
+    CHECK(shared);
+    auto a = Simulation::create(*shared, reactive), f = Simulation::create(*shared, frontier),
+         replay = Simulation::create(*b, c, frontier);
     CHECK(a && f && replay);
     auto less = c;
     less.people = 5;
-    auto small = Simulation::create(*b, less, Strategy::Reactive);
+    auto small = Simulation::create(*b, less, reactive);
     CHECK(small);
     CHECK(small->script().GetSize() == a->script().GetSize());
     for (int i = 0; i < a->script().GetSize(); ++i) {
@@ -575,7 +803,7 @@ void experiment() {
     for (int tick = 0; tick < c.limit; ++tick) {
         if (tick <= c.alarmTick)
             for (int i = 0; i < c.people; ++i) {
-                CHECK(a->agents()[i].at == f->agents()[i].at && a->agents()[i].to == f->agents()[i].to);
+                CHECK(a->agents()[i].motion.at == f->agents()[i].motion.at && a->agents()[i].destination() == f->agents()[i].destination());
                 CHECK(a->agents()[i].traits.speed == f->agents()[i].traits.speed);
             }
         CHECK(a->step() && f->step() && replay->step());
@@ -583,7 +811,7 @@ void experiment() {
         occupancy(*f);
         CHECK(f->rescued() == replay->rescued());
         for (int i = 0; i < c.people; ++i)
-            CHECK(f->agents()[i].at == replay->agents()[i].at && f->agents()[i].to == replay->agents()[i].to);
+            CHECK(f->agents()[i].motion.at == replay->agents()[i].motion.at && f->agents()[i].destination() == replay->agents()[i].destination());
     }
     CHECK(csvRow(*f, 0) == csvRow(*replay, 0));
     CHECK(f->counters().bfs > 0 && a->counters().bfs == 0);
@@ -602,7 +830,8 @@ int main(int argc, char** argv) {
     };
     for (auto t : {Test{"integration", integration}, Test{"generation", generation}, Test{"stairs", stairs},
                    Test{"evacuation", evacuation}, Test{"perception", perception}, Test{"routing", routing},
-                   Test{"movement", movement}, Test{"conflicts", conflicts}, Test{"events", events},
+                   Test{"movement", movement}, Test{"contracts", contracts}, Test{"conflicts", conflicts}, Test{"events", events},
+                   Test{"scenario", scenario}, Test{"knowledge", knowledge}, Test{"strategy", strategy},
                    Test{"experiment", experiment}}) {
         if (std::string_view(argv[1]) == t.name) {
             t.run();

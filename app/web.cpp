@@ -1,6 +1,7 @@
 #include "experiment.hpp"
 #include <emscripten/bind.h>
 #include <ctime>
+#include <climits>
 using emscripten::val;
 using namespace evac;
 namespace {
@@ -26,9 +27,11 @@ val point(Point p) {
 struct Run {
     std::optional<Simulation> sim;
     double cpu{};
+    DynamicArray<double> snapshot;
+    DynamicArray<int> floorCounts;
 };
 class Session {
-    UniquePtr<Building> building;
+    std::optional<Building> building;
     Run runs[2];
     bool paused{true}, faulted{};
 
@@ -52,28 +55,25 @@ public:
         c.capacity = capacity;
         c.speedPercent = speedPercent;
         if (auto s = validate(c); !s)
-            return failure(s.error());
+            return failure(s.error().message);
         auto layout = generate(c.map, c.seed);
         if (!layout)
-            return failure(layout.error());
-        auto owner = MakeUnique<Building>(Move(*layout));
-        if (!owner)
-            return failure(owner.error());
-        Run fresh[2];
+            return failure(layout.error().message);
+        auto scenario = Scenario::create(*layout, c);
+        if (!scenario) return failure(scenario.error().message);
+        std::optional<Simulation> fresh[2];
         for (int i = 0; i < 2; ++i)
             if (mode == 2 || mode == i) {
-                auto sim = Simulation::create(**owner, c, Strategy(i));
+                auto sim = Simulation::create(*scenario, i == 0 ? reactive : frontier);
                 if (!sim)
-                    return failure(sim.error());
-                fresh[i].sim.emplace(Move(*sim));
+                    return failure(sim.error().message);
+                fresh[i].emplace(Move(*sim));
             }
         for (int i = 0; i < 2; ++i) {
-            runs[i].sim.reset();
+            runs[i].sim = Move(fresh[i]);
             runs[i].cpu = 0;
-            if (fresh[i].sim)
-                runs[i].sim.emplace(Move(*fresh[i].sim));
         }
-        building = Move(*owner);
+        building = *layout;
         paused = true;
         faulted = false;
         return answer(val(true));
@@ -87,17 +87,17 @@ public:
         return answer(val(active));
     }
     val step(int ticks) {
-        if (!building || ticks < 0 || ticks > 200)
+        if (!building || ticks < 0)
             return failure("Недопустимый шаг.");
         if (!paused)
             for (auto& r : runs)
                 if (r.sim) {
                     auto begin = std::clock();
-                    for (int i = 0; i < ticks; ++i)
+                    for (int i = 0; i < ticks && !r.sim->finished(); ++i)
                         if (auto s = r.sim->step(); !s) {
                             paused = true;
                             faulted = true;
-                            return failure(s.error());
+                            return failure(s.error().message);
                         }
                     r.cpu += 1000. * (std::clock() - begin) / CLOCKS_PER_SEC;
                 }
@@ -110,44 +110,58 @@ public:
             if (r.sim && !r.sim->finished()) {
                 auto check = r.sim->prepareEvent({r.sim->tick(), EventType(type), VertexId(vertex)});
                 if (!check)
-                    return failure(check.error());
+                    return failure(check.error().message);
             }
         for (auto& r : runs)
             if (r.sim && !r.sim->finished()) {
                 auto s = r.sim->schedule({r.sim->tick(), EventType(type), VertexId(vertex)});
                 if (!s)
-                    return failure(s.error());
+                    return failure(s.error().message);
             }
         return answer(val(true));
+    }
+    val eventTargets(int type, int floor) const {
+        if (!building || floor < 0 || floor >= building->floors())
+            return failure("Неизвестный этаж.");
+        auto targets = val::array();
+        for (int y = 0; y < building->height(); ++y)
+            for (int x = 0; x < building->width(); ++x) {
+                const auto& cell = building->cell({x, y, floor});
+                if (!validateTarget(EventType(type), cell.tile)) continue;
+                auto row = val::array();
+                row.set(0, cell.vertex.Index());
+                row.set(1, x);
+                row.set(2, y);
+                targets.call<void>("push", row);
+            }
+        return answer(targets);
     }
     val geometry() const {
         if (!building)
             return failure("Сначала создайте сцену.");
         const auto& b = *building;
-        auto o = val::object(), tiles = val::array(), ids = val::array(), edges = val::array(),
+        auto o = val::object(), tiles = val::array(), edges = val::array(),
              rises = val::array(), arrows = val::array(), wells = val::array();
-        o.set("width", b.width);
-        o.set("height", b.height);
-        o.set("floors", b.floors);
-        o.set("map", int(b.map));
-        for (int i = 0; i < b.cells.GetSize(); ++i) {
-            tiles.set(i, int(b.cells[i].tile));
-            ids.set(i, b.cells[i].vertex.Index());
-            rises.set(i, b.cells[i].rise);
-            arrows.set(i, b.cells[i].arrow);
+        o.set("width", b.width());
+        o.set("height", b.height());
+        o.set("floors", b.floors());
+        o.set("map", int(b.map()));
+        for (int i = 0; i < b.cells().GetSize(); ++i) {
+            tiles.set(i, int(b.cells()[i].tile));
+            rises.set(i, b.cells()[i].rise);
+            arrows.set(i, b.cells()[i].arrow);
         }
-        auto s = b.graph.ForEachEdge([&](EdgeId e, VertexId a, VertexId z) -> Status {
+        auto s = b.graph().ForEachEdge([&](EdgeId e, VertexId a, VertexId z) -> Status {
             edges.set(e.Index() * 2, b.index(b.point(a)));
             edges.set(e.Index() * 2 + 1, b.index(b.point(z)));
             return {};
         });
         if (!s)
-            return failure(s.error());
+            return failure(s.error().message);
         o.set("tiles", tiles);
-        o.set("ids", ids);
         o.set("edges", edges);
-        for (int i = 0; i < b.wells.GetSize(); ++i) {
-            const auto& well = b.wells[i];
+        for (int i = 0; i < b.wells().GetSize(); ++i) {
+            const auto& well = b.wells()[i];
             auto v = val::array();
             v.set(0, well.x);
             v.set(1, well.y);
@@ -162,51 +176,59 @@ public:
         o.set("floorHeight", Stairwell::floorHeight);
         return answer(o);
     }
-    val snapshot(int mode) const {
+    val snapshot(int mode) {
         if (mode < 0 || mode > 1 || !runs[mode].sim)
             return failure("Прогон отсутствует.");
-        const auto& s = *runs[mode].sim;
-        auto m = measure(s);
-        auto o = val::object(), people = val::array(), hazard = val::array();
-        auto floors = val::array();
-        int counts[12]{};
+        auto& run = runs[mode];
+        const auto& s = *run.sim;
+        const auto& layout = s.layout();
+        const auto m = measure(s);
+        auto o = val::object(), hazard = val::array(), floors = val::array();
+        constexpr int stride = 11;
+        if (m.active > INT_MAX / stride) return failure("Снимок слишком велик.");
+        auto& data = run.snapshot;
+        auto& counts = run.floorCounts;
+        if (auto sized = data.Resize(m.active * stride); !sized)
+            return failure(sized.error().message);
+        counts.Reset();
+        if (auto sized = counts.Resize(layout.floors()); !sized)
+            return failure(sized.error().message);
+        int row = 0;
         for (int i = 0; i < s.agents().GetSize(); ++i) {
             const auto& a = s.agents()[i];
-            if (a.released >= 0)
-                continue;
-            Point p = building->point(a.at), q = a.to ? building->point(*a.to) : p;
-            double t = a.to ? 1. - double(a.remaining) / a.duration : 0.;
-            auto row = val::array();
-            row.set(0, i);
-            row.set(1, p.x + (q.x - p.x) * t);
-            row.set(2, p.y + (q.y - p.y) * t);
-            const double level =
-                building->elevation(p) + (building->elevation(q) - building->elevation(p)) * t;
-            row.set(3, level);
-            row.set(4, a.heading);
-            row.set(5, int(a.state));
-            row.set(6, a.traits.model);
-            row.set(7, a.traits.speed);
-            row.set(8, a.moving());
-            const bool onFlight =
-                building->cell(p).tile == Tile::Flight || building->cell(q).tile == Tile::Flight;
+            if (a.metrics.evacuationTick >= 0) continue;
+            Point p = layout.point(a.motion.at), q = a.destination() ? layout.point(*a.destination()) : p;
+            const auto& travel = a.motion.transit;
+            const double t = travel ? 1. - double(travel->remaining) / travel->duration : 0.;
+            const double level = layout.elevation(p) + (layout.elevation(q) - layout.elevation(p)) * t;
+            const bool onFlight = layout.cell(p).tile == Tile::Flight || layout.cell(q).tile == Tile::Flight;
             const int owner = std::min(p.level(), q.level());
-            row.set(9, owner);
-            row.set(10, onFlight ? owner + 1 : owner);
-            people.call<void>("push", row);
+            const double values[stride]{
+                double(i), p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, level,
+                double(a.motion.heading), double(int(a.state)), double(a.traits.model), double(a.traits.speed),
+                double(a.moving()), double(owner), double(onFlight ? owner + 1 : owner)
+            };
+            for (int column = 0; column < stride; ++column)
+                data[row + column] = values[column];
+            row += stride;
             ++counts[owner];
         }
-        for (int i = 0; i < building->floors; ++i)
+        // slice копирует снимок в JS до следующего вызова и возможного роста памяти WASM.
+        auto people = data.IsEmpty()
+            ? val::global("Float64Array").new_(0)
+            : val(emscripten::typed_memory_view(data.GetSize(), &data[0])).call<val>("slice");
+        for (int i = 0; i < counts.GetSize(); ++i)
             floors.set(i, counts[i]);
-        for (int i = 0; i < s.state().cells.GetSize(); ++i) {
-            auto c = s.state().cells[i];
-            if (!(c.fire || c.closed || c.smoke))
-                continue;
-            auto p = point(building->point(VertexId(i)));
+        for (int i = 0; i < s.state().affected.GetSize(); ++i) {
+            const VertexId v = s.state().affected[i];
+            const auto& c = s.state().cells[v.Index()];
+            if (!(c.fire || c.closed || c.smoke)) continue;
+            auto p = point(layout.point(v));
             p.set(3, c.fire ? 2 : c.closed ? 1 : 3);
             hazard.call<void>("push", p);
         }
         o.set("people", people);
+        o.set("peopleStride", stride);
         o.set("hazards", hazard);
         o.set("floors", floors);
         o.set("tick", s.tick());
@@ -226,8 +248,8 @@ public:
         o.set("waiting", m.waiting);
         o.set("stranded", m.stranded);
         o.set("complete", s.finished());
-        o.set("conflicts", s.counters().conflicts);
-        o.set("pushes", s.counters().pushes);
+        o.set("conflicts", double(s.counters().conflicts));
+        o.set("pushes", double(s.counters().pushes));
         return answer(o);
     }
     val inspect(int mode, int id) const {
@@ -237,21 +259,21 @@ public:
         auto o = val::object(), route = val::array(), visible = val::array(), known = val::array();
         for (int i = 0; i < a.knowledge.visible.GetSize(); ++i)
             visible.set(i, point(building->point(a.knowledge.visible[i])));
-        for (int i = 0; i < a.knowledge.nodes.GetSize(); ++i)
-            if (a.knowledge.nodes[i].known)
+        for (int i = 0; i < a.knowledge.vertexCount(); ++i)
+            if (a.knowledge.knows(VertexId(i)))
                 known.call<void>("push", building->index(building->point(VertexId(i))));
-        route.call<void>("push", point(building->point(a.at)));
-        if (a.to)
-            route.call<void>("push", point(building->point(*a.to)));
-        for (int i = a.cursor; i < a.path.vertices.GetCount(); ++i)
-            route.call<void>("push", point(building->point(a.path.vertices[i])));
+        route.call<void>("push", point(building->point(a.motion.at)));
+        if (a.destination())
+            route.call<void>("push", point(building->point(*a.destination())));
+        for (int i = a.navigation.cursor; i < a.navigation.path.vertices.GetCount(); ++i)
+            route.call<void>("push", point(building->point(a.navigation.path.vertices[i])));
         o.set("id", id);
         o.set("visible", visible);
         o.set("known", known);
         o.set("route", route);
         o.set("state", int(a.state));
         o.set("role", int(a.traits.familiarity));
-        o.set("reason", int(a.reason));
+        o.set("reason", int(a.navigation.reason));
         o.set("exits", a.knowledge.exits);
         o.set("angle", a.traits.angle);
         o.set("radius", a.traits.radius);
@@ -275,6 +297,7 @@ EMSCRIPTEN_BINDINGS(evac_session) {
         .function("play", &Session::play)
         .function("step", &Session::step)
         .function("event", &Session::event)
+        .function("eventTargets", &Session::eventTargets)
         .function("geometry", &Session::geometry)
         .function("snapshot", &Session::snapshot)
         .function("inspect", &Session::inspect)

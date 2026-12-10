@@ -1,6 +1,6 @@
 #pragma once
 #include <cstdint>
-#include <expected>
+#include "core/Result.hpp"
 
 class GraphRandom {
     uint32_t state;
@@ -25,9 +25,9 @@ private:
     }
 
 public:
-    std::expected<int, const char*> Index(int bound) {
+    Result<int> Index(int bound) {
         if (bound <= 0)
-            return std::unexpected("Размер должен быть неотрицательным.");
+            return Fail(ErrorCode::InvalidArgument, "Размер должен быть неотрицательным.");
         return static_cast<int>(Bounded(static_cast<uint32_t>(bound)));
     }
 };

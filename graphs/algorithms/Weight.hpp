@@ -1,6 +1,6 @@
 #pragma once
 
-#include <expected>
+#include "core/Result.hpp"
 #include <float.h>
 #include <limits.h>
 
@@ -10,7 +10,7 @@ struct Distance {
     bool known{false};
 };
 
-// Overloads keep supported cost types explicit, without type traits.
+// Перегрузки явно задают поддерживаемые типы стоимости.
 template <class T> T MaximumCost(T) = delete;
 constexpr char MaximumCost(char) { return CHAR_MAX; }
 constexpr signed char MaximumCost(signed char) { return SCHAR_MAX; }
@@ -29,20 +29,20 @@ constexpr long double MaximumCost(long double) { return LDBL_MAX; }
 
 template <class Cost>
 bool IsValidWeight(Cost weight) {
-    // NaN fails both ordered comparisons; infinity exceeds the finite maximum.
+    // NaN не проходит сравнения, бесконечность превышает конечный максимум.
     return weight >= 0 && weight <= MaximumCost(weight);
 }
 
 template <class Edge, class Weight, class Cost>
-std::expected<void, const char*> ReadWeight(const std::expected<Edge*, const char*>& edge,
+Status ReadWeight(const Result<Edge*>& edge,
     Weight& weight, Cost& value) {
     if (!edge) return std::unexpected(edge.error());
     value = weight(**edge);
-    if (!IsValidWeight(value)) return std::unexpected("Веса должны быть конечными и неотрицательными.");
+    if (!IsValidWeight(value)) return Fail(ErrorCode::InvalidArgument, "Веса должны быть конечными и неотрицательными.");
     return {};
 }
 
-// Both inputs have already been checked as finite and nonnegative.
+// Оба значения уже проверены на конечность и неотрицательность.
 template <class Cost>
 bool TryAddDistance(Cost distance, Cost weight, Cost& sum) {
     constexpr bool integer = Cost(1) / Cost(2) == Cost(0);

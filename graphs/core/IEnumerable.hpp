@@ -7,5 +7,5 @@ template <class T>
 class IEnumerable {
 public:
     virtual ~IEnumerable() = default;
-    virtual std::expected<UniquePtr<IEnumerator<T>>, const char*> GetEnumerator() const = 0;
+    virtual Result<UniquePtr<IEnumerator<T>>> GetEnumerator() const = 0;
 };
