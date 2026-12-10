@@ -2,6 +2,7 @@
 #include "algorithms/Traversal.hpp"
 #include "GraphRandom.hpp"
 #include <climits>
+#include <new>
 
 namespace evac {
 Status validate(const Config& c) {
@@ -56,6 +57,7 @@ Status resetCellTopology(Layout& layout) {
     for (int i = 0; i < layout.cells.GetSize(); ++i) {
         auto& cell = layout.cells[i];
         if (cell.tile < Tile::Floor || cell.tile > Tile::Flight ||
+            (cell.tile > Tile::Pad && cell.tile < Tile::Sofa) ||
             cell.sign < -1 || cell.sign > 4 || (cell.sign >= 0 && solid(cell.tile)) ||
             (cell.tile == Tile::Flight ? (cell.rise <= 0 || cell.rise >= Stairwell::risers) : cell.rise != 0))
             return Fail(ErrorCode::InvalidTopology, "Некорректная геометрия клетки.");
@@ -203,11 +205,25 @@ Status addExitSigns(Layout& layout, const Building& building) {
 }
 } // namespace
 
+Result<Building::Owner<Building::Data>> Building::allocate(Layout layout) {
+    try {
+#ifdef EVAC_LAB_SHARED_PTR
+        return Owner<Data>(new Data{Move(layout), {}, {}, 0});
+#else
+        return std::make_shared<Data>(Data{Move(layout), {}, {}, 0});
+#endif
+    } catch (const std::bad_alloc&) {
+        return Fail(ErrorCode::Allocation, "Не удалось выделить память для здания.");
+    }
+}
+
 Result<Building> Building::build(Layout layout, bool generateSigns) {
     if (auto result = validateLayoutDimensions(layout); !result) return std::unexpected(result.error());
     if (auto result = resetCellTopology(layout); !result) return std::unexpected(result.error());
 
-    auto data = std::make_shared<Data>(Data{Move(layout), {}, {}, 0});
+    auto storage = allocate(Move(layout));
+    if (!storage) return std::unexpected(storage.error());
+    auto& data = *storage;
     const Building building(data);
     auto groundExit = indexFloorCells(data->layout, building, data->graph, data->exits);
     if (!groundExit) return std::unexpected(groundExit.error());

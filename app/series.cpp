@@ -3,23 +3,22 @@
 #include <ctime>
 #include <string_view>
 #include <iostream>
+#include <initializer_list>
+#include <new>
 
 using namespace evac;
 namespace {
 // Один уровень фактора, пять парных повторов. Генерация/спавн исключены из CPU-времени.
 Status series(std::ostream& summary, const char* factor, int level, Config config) {
     constexpr int repetitions = 5;
-    double fractions[2]{}, cpu[2]{};
-    int complete[2]{};
+    double fractions[strategyCount]{}, cpu[strategyCount]{};
+    int complete[strategyCount]{};
     for (int seed = 1; seed <= repetitions; ++seed) {
         config.seed = seed;
-        auto map = generate(config.map, seed);
-        if (!map)
-            return std::unexpected(map.error());
-        auto scenario = Scenario::create(*map, config);
+        auto scenario = Scenario::create(config);
         if (!scenario) return std::unexpected(scenario.error());
-        for (int p = 0; p < 2; ++p) {
-            auto run = runExperiment(*scenario, p == 0 ? reactive : frontier);
+        for (int p = 0; p < strategyCount; ++p) {
+            auto run = runExperiment(*scenario, comparedStrategies[p]);
             if (!run)
                 return std::unexpected(run.error());
             fractions[p] += double(run->metrics.evacuated) / config.people;
@@ -28,13 +27,23 @@ Status series(std::ostream& summary, const char* factor, int level, Config confi
             std::cout << factor << ',' << level << ',' << run->csv;
         }
     }
-    for (int p = 0; p < 2; ++p)
-        summary << factor << ',' << level << ',' << (p ? "Frontier" : "Reactive") << ',' << repetitions << ','
+    for (int p = 0; p < strategyCount; ++p)
+        summary << factor << ',' << level << ',' << comparedStrategies[p].name << ',' << repetitions << ','
                 << fractions[p] / repetitions << ',' << complete[p] << ',' << cpu[p] / repetitions << '\n';
     if (!std::cout || !summary)
         return Fail(ErrorCode::Io, "Не удалось записать результаты.");
     return {};
 }
+Status levels(std::ostream& summary, const Config& base, const char* factor,
+              std::initializer_list<int> values, void (*configure)(Config&, int)) {
+    for (int level : values) {
+        auto config = base;
+        configure(config, level);
+        if (auto result = series(summary, factor, level, config); !result) return result;
+    }
+    return {};
+}
+
 Status sweep(std::ostream& summary) {
     Config base;
     base.map = Map::Bunker;
@@ -43,44 +52,20 @@ Status sweep(std::ostream& summary) {
     base.alarmTick = 50;
     std::cout << "factor,level," << csvHeader();
     summary << "factor,level,strategy,seeds,mean_evacuated_fraction,completed_runs,mean_cpu_ms\n";
-    for (int count : {10, 20, 50, 100, 200, 500, 1000}) {
-        auto c = base;
-        c.people = count;
-        if (auto s = series(summary, "load", count, c); !s)
-            return s;
-    }
-    for (int percent : {0, 30, 70, 100}) {
-        auto c = base;
-        c.visitors = 0;
-        c.employees = percent;
-        if (auto s = series(summary, "employees", percent, c); !s)
-            return s;
-    }
-    for (int radius : {2, 6, 10}) {
-        auto c = base;
-        c.vision = radius;
-        if (auto s = series(summary, "vision", radius, c); !s)
-            return s;
-    }
-    for (int events : {0, 1}) {
-        auto c = base;
-        c.hazards = events;
-        if (auto s = series(summary, "hazards", events, c); !s)
-            return s;
-    }
-    for (int p : {0, 1, 2}) {
-        auto c = base;
-        c.map = Map(p);
-        if (auto s = series(summary, "map", p, c); !s)
-            return s;
-    }
-    for (int p : {0, 50, 100}) {
-        auto c = base;
-        c.selfish = p;
-        if (auto s = series(summary, "selfish", p, c); !s)
-            return s;
-    }
-    return {};
+
+    if (auto result = levels(summary, base, "load", {10, 20, 50, 100, 200, 500, 1000},
+                             [](Config& c, int n) { c.people = n; }); !result) return result;
+    if (auto result = levels(summary, base, "employees", {0, 30, 70, 100}, [](Config& c, int n) {
+            c.visitors = 0;
+            c.employees = n;
+        }); !result) return result;
+    if (auto result = levels(summary, base, "vision", {2, 6, 10},
+                             [](Config& c, int n) { c.vision = n; }); !result) return result;
+    if (auto result = levels(summary, base, "hazards", {0, 1},
+                             [](Config& c, int n) { c.hazards = n != 0; }); !result) return result;
+    if (auto result = levels(summary, base, "map", {0, 1, 2},
+                             [](Config& c, int n) { c.map = Map(n); }); !result) return result;
+    return levels(summary, base, "selfish", {0, 50, 100}, [](Config& c, int n) { c.selfish = n; });
 }
 Status pairedStress(const Building& building, Config c) {
     std::cout << csvHeader();
@@ -89,7 +74,7 @@ Status pairedStress(const Building& building, Config c) {
         c.seed = seed;
         auto scenario = Scenario::create(building, c);
         if (!scenario) return std::unexpected(scenario.error());
-        for (auto strategy : {reactive, frontier}) {
+        for (auto strategy : comparedStrategies) {
             auto result = runExperiment(*scenario, strategy);
             if (!result) return std::unexpected(result.error());
             std::cout << result->csv;
@@ -130,6 +115,7 @@ Status towerStress() {
 }
 
 Status searchBenchmark() {
+    std::cout << "vertices,edges,bfs_ms,heap_ms\n";
     for (auto size : {500, 2000, 10000}) {
         DirectedGraph<int, int> graph;
         for (int i = 0; i < size; ++i)
@@ -152,40 +138,40 @@ Status searchBenchmark() {
         auto heap = DijkstraHeap(graph, start, weight);
         if (!heap) return std::unexpected(heap.error());
         const auto heapMs = elapsed(begin);
-        begin = std::clock();
-        auto dense = DijkstraDense(graph, start, weight);
-        if (!dense) return std::unexpected(dense.error());
-        const auto denseMs = elapsed(begin);
-        if (heap->distance[target.Index()].value != dense->distance[target.Index()].value)
-            return Fail(ErrorCode::InvalidState, "Реализации Дейкстры дали разные расстояния.");
-        std::cout << size << ',' << graph.EdgeCount() << ',' << bfsMs << ',' << heapMs << ',' << denseMs << '\n';
+        const auto distance = heap->distance[target.Index()];
+        if (bfs->order.GetCount() != size || !distance.known || distance.value != size - 1)
+            return Fail(ErrorCode::InvalidState, "Неверный результат контрольного обхода или взвешенного пути.");
+        std::cout << size << ',' << graph.EdgeCount() << ',' << bfsMs << ',' << heapMs << '\n';
     }
     return {};
 }
+Status run(std::string_view mode) {
+    if (mode == "--stress") return stress();
+    if (mode == "--tower-stress") return towerStress();
+    if (mode == "--search") return searchBenchmark();
+    std::ofstream summary{std::string(mode)};
+    if (!summary) return Fail(ErrorCode::Io, "Не удалось открыть файл сводки.");
+    if (auto written = sweep(summary); !written) return written;
+    summary.close();
+    if (!summary) return Fail(ErrorCode::Io, "Не удалось записать сводку.");
+    return {};
+}
 } // namespace
-int main(int argc, char** argv) {
+
+int main(int argc, char** argv) try {
     if (argc != 2) {
         std::cerr << "evac_series <summary.csv> | --stress | --tower-stress | --search\n";
         return 2;
     }
-    const std::string_view mode(argv[1]);
-    if (mode == "--stress" || mode == "--tower-stress" || mode == "--search") {
-        if (mode == "--search") std::cout << "vertices,edges,bfs_ms,heap_ms,dense_ms\n";
-        auto status = mode == "--stress" ? stress() : mode == "--tower-stress" ? towerStress() : searchBenchmark();
-        if (!status) {
-            std::cerr << status.error().message << '\n';
-            return 1;
-        }
-        return !std::cout;
-    }
-    std::ofstream summary(argv[1]);
-    if (!summary) {
-        std::cerr << "Не удалось открыть файл сводки.\n";
+    if (auto result = run(argv[1]); !result) {
+        std::cerr << result.error().message << '\n';
         return 1;
     }
-    auto s = sweep(summary);
-    if (!s) {
-        std::cerr << s.error().message << '\n';
+    if (!std::cout.flush()) {
+        std::cerr << "Ошибка записи CSV.\n";
         return 1;
     }
+} catch (const std::bad_alloc&) {
+    std::cerr << "Недостаточно памяти.\n";
+    return 1;
 }

@@ -215,23 +215,19 @@ Status Simulation::collectIntent(Agent& agent) {
     search.observer = nullptr;
     if (!planned) return planned;
 
-    const auto& route = agent.navigation;
-    const int length = route.path.vertices.GetCount();
-    if (route.cursor < 0 || route.cursor > length)
-        return Fail(ErrorCode::InvalidState, "Некорректный индекс маршрута.");
-    if (route.cursor == length) {
+    const auto target = agent.navigation.next();
+    if (!target) {
         motion.heading = (motion.heading + 1) % 4;
         motion.readyAt = clock + 3;
         agent.state = State::Waiting;
         return {};
     }
 
-    const VertexId target = route.path.vertices[route.cursor];
-    if (!knowledge.passable(target, clock))
+    if (!knowledge.passable(*target, clock))
         return Fail(ErrorCode::InvalidState, "Неизвестная или недоступная цель.");
     const auto waitingPriority = uint32_t(std::min(1000, motion.blockedTicks) * 4 + agent.traits.selfishness);
     const auto tieBreak = deterministicRoll(config.seed, clock, int(agent.id)) % 256;
-    return intents.Append({agent.id, target, waitingPriority * 256 + tieBreak});
+    return intents.Append({agent.id, *target, waitingPriority * 256 + tieBreak});
 }
 
 Status Simulation::collectIntents() {

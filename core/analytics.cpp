@@ -20,11 +20,11 @@ Metrics measure(const Simulation& s) {
             ++m.active;
             m.moving += a.moving();
             m.waiting += a.state == State::Waiting || a.state == State::AtPad;
-            m.stranded += s.finished();
         }
     }
     if (m.evacuated)
         m.mean = .1 * sum / m.evacuated;
+    m.stranded = s.finished() ? m.active : 0;
     return m;
 }
 } // namespace evac

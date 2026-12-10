@@ -3,11 +3,22 @@
 #include <algorithm>
 
 namespace evac {
+Result<Scenario> Scenario::create(Config config, const DynamicArray<Event>& manual) {
+    if (auto valid = validate(config); !valid) return std::unexpected(valid.error());
+    auto building = generate(config.map, config.seed);
+    if (!building) return std::unexpected(building.error());
+    return assemble(*building, config, manual);
+}
+
 Result<Scenario> Scenario::create(const Building& b, Config c, const DynamicArray<Event>& manual) {
     if (auto valid = validate(c); !valid)
         return std::unexpected(valid.error());
     if (c.map != b.map())
         return Fail(ErrorCode::InvalidArgument, "Конфигурация относится к другой карте.");
+    return assemble(b, c, manual);
+}
+
+Result<Scenario> Scenario::assemble(const Building& b, Config c, const DynamicArray<Event>& manual) {
     Scenario scenario(b, c);
     DynamicArray<VertexId> places;
     for (int i = 0; i < b.graph().VertexCount(); ++i)

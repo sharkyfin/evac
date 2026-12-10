@@ -78,7 +78,7 @@ void Movement::startTransit(Agent& agent, VertexId target, bool pushed) {
         route.reason = Reason::Push;
         agent.state = State::Stumble;
     } else {
-        if (route.cursor < route.path.vertices.GetCount()) ++route.cursor;
+        route.advance();
         agent.state = route.reason == Reason::ExitRoute ? State::Following : State::Exploring;
     }
 }

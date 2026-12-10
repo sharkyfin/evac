@@ -4,6 +4,13 @@
 #include <cstdint>
 #include <memory>
 
+#ifdef EVAC_LAB_SHARED_PTR
+// В обеих лабораторных есть глобальные Move, Swap и DefaultDelete.
+namespace evac::lab {
+#include <SharedPtr.hpp>
+}
+#endif
+
 namespace evac {
 enum class Map { Hospital, Bunker, Evolution };
 enum class Tile {
@@ -18,8 +25,7 @@ enum class Tile {
     Stair,
     Exit,
     Pad,
-    Sign,
-    Sofa,
+    Sofa = 12, // Числа плиток входят в контракт геометрии WASM.
     Table,
     Lift,
     Shaft,
@@ -77,14 +83,21 @@ struct Layout {
 
 // Копирование дескриптора продлевает жизнь общей топологии.
 class Building {
+    template <class T>
+#ifdef EVAC_LAB_SHARED_PTR
+    using Owner = lab::SharedPtr<T>;
+#else
+    using Owner = std::shared_ptr<T>;
+#endif
     struct Data {
         Layout layout;
         GridGraph graph;
         DynamicArray<FloorId> passages;
         int exits{};
     };
-    std::shared_ptr<const Data> data;
-    explicit Building(const std::shared_ptr<Data>& owner) : data(owner) {}
+    Owner<const Data> data;
+    explicit Building(const Owner<Data>& owner) : data(owner) {}
+    static Result<Owner<Data>> allocate(Layout);
     static Result<Building> build(Layout, bool signs);
     friend Result<Building> materialize(const Layout&);
     friend Result<Building> generate(Map, uint32_t);

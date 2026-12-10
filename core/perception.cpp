@@ -57,6 +57,7 @@ bool visibleOnFloor(const Building& building, const Conditions& world, Point fro
 } // namespace
 
 bool visible(const Building& b, const Conditions& world, Point a, Point z, int heading, int radius, int fov) {
+    if (world.GetSize() != b.graph().VertexCount()) return false;
     if (heading < 0 || heading > 3 || radius < 0 || radius > 12 || fov < 0 || fov > 360) return false;
     if (a.floor != z.floor || !b.inside(a) || !b.inside(z)) return false;
     return visibleOnFloor(b, world, a, z, {heading, radius, std::cos(fov * .00872664626)});
@@ -164,9 +165,16 @@ Status learnVisibleEdges(const Building& b, const Conditions& world, Agent& agen
 
 Status observe(const Building& b, const Conditions& world, const DynamicArray<Agent>& people, Agent& a,
                int tick, const Config& cfg, bool dark) {
+    if (world.GetSize() != b.graph().VertexCount())
+        return Fail(ErrorCode::InvalidState, "Размер состояния мира не соответствует зданию.");
+    if (!a.motion.at.Fits(world.GetSize()))
+        return Fail(ErrorCode::OutOfRange, "Агент находится вне графа.");
+    const int base = a.traits.radius ? a.traits.radius : cfg.vision;
+    const int fov = a.traits.angle ? a.traits.angle : cfg.fov;
+    if (a.motion.heading < 0 || a.motion.heading > 3 || base < 1 || base > 12 || fov < 0 || fov > 360)
+        return Fail(ErrorCode::InvalidArgument, "Недопустимые параметры обзора.");
     auto& k = a.knowledge;
-    auto center = b.point(a.motion.at);
-    int base = a.traits.radius ? a.traits.radius : cfg.vision;
+    const auto center = b.point(a.motion.at);
     const int smoke = world[a.motion.at.Index()].smoke;
     int radius = smoke ? std::max(1, (base + 1) / (smoke + 1)) : base;
     if (dark) radius = std::max(1, (radius + 2) / 3);
@@ -174,7 +182,6 @@ Status observe(const Building& b, const Conditions& world, const DynamicArray<Ag
     k.visible.Reset();
     k.lastObservationTick = tick;
     k.crowdHeading = -1;
-    const int fov = a.traits.angle ? a.traits.angle : cfg.fov;
     const Vision vision{a.motion.heading, radius, std::cos(fov * .00872664626)};
     auto withinView = [&](Point p) { return visibleOnFloor(b, world, center, p, vision); };
     if (auto result = recordVisibleCells(b, world, people, a, center, extent, tick, withinView); !result)

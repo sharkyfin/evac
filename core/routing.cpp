@@ -3,19 +3,20 @@
 #include <climits>
 
 namespace evac {
-namespace {
-Status setLocalStep(NavigationState& route, VertexId from, LocalStep step) {
-    auto& path = route.path;
-    if (auto sized = path.vertices.Resize(2); !sized) return sized;
-    if (auto sized = path.edges.Resize(1); !sized) return sized;
-    path.vertices[0] = from;
-    path.vertices[1] = step.target;
-    path.edges[0] = step.edge;
-    route.cursor = 1;
-    route.routeReason = route.reason = Reason::LocalStep;
+Status NavigationState::followStep(VertexId from, VertexId to, EdgeId edge) {
+    // Оба резерва проверяются до изменения формы текущего пути.
+    if (auto reserved = route.vertices.Reserve(2); !reserved) return reserved;
+    if (auto sized = route.edges.Resize(1); !sized) return sized;
+    if (auto sized = route.vertices.Resize(2); !sized) return sized;
+    route.vertices[0] = from;
+    route.vertices[1] = to;
+    route.edges[0] = edge;
+    nextIndex = 1;
+    plannedReason = reason = Reason::LocalStep;
     return {};
 }
 
+namespace {
 int scoreNeighbor(const Exploration& input, VertexId neighbor, int direction) {
     const auto& knowledge = input.knowledge;
     const auto memory = knowledge.recall(neighbor);
@@ -84,17 +85,18 @@ bool canUseExit(const Exploration& input, VertexId vertex, int padRetryAfter) {
 
 bool canKeepRoute(const Agent& agent, const Exploration& input, bool alarm) {
     const auto& route = agent.navigation;
-    const auto& vertices = route.path.vertices;
+    const auto& vertices = route.path().vertices;
     const int last = vertices.GetCount() - 1;
-    if (route.cursor < 0 || route.cursor > last || !input.graph.passable(vertices[route.cursor])) return false;
+    const auto next = route.next();
+    if (!next || !input.graph.passable(*next)) return false;
 
-    if (route.routeReason == Reason::ExitRoute) {
+    if (route.routeReason() == Reason::ExitRoute) {
         if (!canUseExit(input, vertices[last], agent.motion.padRetryAfter)) return false;
     } else if (alarm && input.knowledge.exits && input.knowledge.mapChanged) {
         return false;
     }
     if (input.knowledge.hazardsChanged)
-        for (int i = route.cursor + 1; i <= last; ++i)
+        for (int i = route.cursor() + 1; i <= last; ++i)
             if (!input.graph.passable(vertices[i])) return false;
     return true;
 }
@@ -119,11 +121,11 @@ Result<bool> followStairsOrSign(Agent& agent, const Exploration& input, bool ala
         if (!destination) return std::unexpected(destination.error());
         const bool forward = here.flight ? neighbor != agent.motion.previous
                                          : directionTo(**origin, **destination) == sign && neighbor != agent.motion.previous;
-        if (forward) return setLocalStep(agent.navigation, input.at, {neighbor, edge});
+        if (forward) return agent.navigation.followStep(input.at, neighbor, edge);
         return {};
     });
     if (!scan) return std::unexpected(scan.error());
-    if (!agent.navigation.path.vertices.IsEmpty()) return true;
+    if (!agent.navigation.path().vertices.IsEmpty()) return true;
     // Если сосед по указателю ещё не виден, есть смысл осмотреться с места.
     return !here.flight && !(here.inspected & (1 << sign));
 }
@@ -154,7 +156,7 @@ Status applyExplorationPlan(NavigationState& route, const Exploration& input, Pl
     if (auto step = std::get_if<LocalStep>(&plan)) {
         if (!canTraverse(input.at, step->target, step->edge))
             return Fail(ErrorCode::InvalidState, "Стратегия выбрала недоступный переход.");
-        return setLocalStep(route, input.at, *step);
+        return route.followStep(input.at, step->target, step->edge);
     }
     auto& path = std::get<Path>(plan);
     if (path.vertices.IsEmpty() && path.edges.IsEmpty()) return {};
@@ -164,8 +166,7 @@ Status applyExplorationPlan(NavigationState& route, const Exploration& input, Pl
     for (int i = 0; i < path.edges.GetCount(); ++i)
         if (!canTraverse(path.vertices[i], path.vertices[i + 1], path.edges[i]))
             return Fail(ErrorCode::InvalidState, "В маршруте есть недоступный переход.");
-    route.follow(Move(path), Reason::Frontier);
-    return {};
+    return route.follow(Move(path), Reason::Frontier);
 }
 } // namespace
 
@@ -175,7 +176,7 @@ Status planRoute(Agent& agent, Strategy strategy, bool alarm, int tick, Counters
     auto& knowledge = agent.knowledge;
     if (canKeepRoute(agent, input, alarm)) {
         knowledge.mapChanged = knowledge.hazardsChanged = false;
-        route.reason = route.routeReason;
+        route.reason = route.routeReason();
         return {};
     }
 
@@ -192,8 +193,7 @@ Status planRoute(Agent& agent, Strategy strategy, bool alarm, int tick, Counters
         if (!path) return std::unexpected(path.error());
         if (!path->vertices.IsEmpty()) {
             knowledge.mapChanged = false;
-            route.follow(Move(*path), Reason::ExitRoute);
-            return {};
+            return route.follow(Move(*path), Reason::ExitRoute);
         }
     }
     knowledge.mapChanged = false;

@@ -124,16 +124,22 @@ try {
       a = new wasm.Session(),
       b = new wasm.Session();
     const check = (result) => {
-      if (!result.ok) throw Error(result.message);
+      if (!result.ok) throw Object.assign(new Error(result.message), { code: result.code });
       return result.value;
     };
     try {
+      const noScene = a.csv();
+      if (noScene.ok || typeof noScene.code !== 'number' || !noScene.message)
+        throw Error('WASM не вернул типизированную ошибку пустой сессии.');
       for (const session of [a, b]) {
         check(session.reset(1, 2, 10, 7, 30, 30, 40, 4, 120, true, 200, 8, 100, 0, 65, 240, 2, 3));
+        const outOfRange = session.step(-1);
+        if (outOfRange.ok || typeof outOfRange.code !== 'number' || outOfRange.code === noScene.code)
+          throw Error('Ошибки состояния и диапазона должны различаться.');
         check(session.step(25));
         if (check(session.snapshot(0)).tick !== 0) throw Error('На паузе изменилось время.');
         check(session.play(true));
-        check(session.event(0, 0));
+        check(session.alarm());
       }
       const geometry = check(a.geometry());
       if (!geometry.signs.length || 'arrows' in geometry) throw Error('Ожидались физические указатели.');

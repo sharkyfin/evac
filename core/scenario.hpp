@@ -18,10 +18,12 @@ class Scenario {
     EventSchedule script;
 
     Scenario(const Building& b, Config c) : building(b), config(c) {}
+    static Result<Scenario> assemble(const Building&, Config, const DynamicArray<Event>&);
     Status generatePopulation(DynamicArray<VertexId>&);
     Status generateEvents(const DynamicArray<VertexId>& places);
 
 public:
+    [[nodiscard]] static Result<Scenario> create(Config, const DynamicArray<Event>& manual = {});
     [[nodiscard]] static Result<Scenario> create(const Building&, Config,
                                                   const DynamicArray<Event>& manual = {});
     const Building& layout() const { return building; }

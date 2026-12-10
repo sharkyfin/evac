@@ -72,7 +72,7 @@ let snapshots = [],
   last = 0;
 let layerCache = null;
 function unwrap(result) {
-  if (!result.ok) throw Error(result.message);
+  if (!result.ok) throw Object.assign(new Error(result.message), { code: result.code });
   return result.value;
 }
 function showError(err) {
@@ -514,7 +514,7 @@ function bindPlaybackControls() {
     refreshView(true);
   };
   $('alarm').onclick = () => {
-    unwrap(engine.event(0, 0));
+    unwrap(engine.alarm());
     setPlaying(true);
   };
   $('speed').onclick = () => {
@@ -567,12 +567,16 @@ function bindInspector() {
 
 function bindCsvExport() {
   $('csv').onclick = () => {
-    const url = URL.createObjectURL(new Blob([engine.csv()], { type: 'text/csv;charset=utf-8' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'evac-' + activeConfig.seed + '.csv';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    try {
+      const url = URL.createObjectURL(new Blob([unwrap(engine.csv())], { type: 'text/csv;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'evac-' + activeConfig.seed + '.csv';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (error) {
+      showError(error);
+    }
   };
 }
 async function boot() {

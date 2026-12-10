@@ -51,14 +51,20 @@ std::string csvRow(const Simulation& s, double ms) {
     return csvRow(s, ms, measure(s));
 }
 
+Status advanceTimed(Simulation& simulation, int ticks, double& cpuMs) {
+    const auto begin = std::clock();
+    for (int i = 0; i < ticks && !simulation.finished(); ++i)
+        if (auto step = simulation.step(); !step) return step;
+    cpuMs += 1000. * (std::clock() - begin) / CLOCKS_PER_SEC;
+    return {};
+}
+
 Result<RunResult> runExperiment(const Scenario& scenario, Strategy strategy, std::ostream* roster) {
     auto sim = Simulation::create(scenario, strategy);
     if (!sim) return std::unexpected(sim.error());
-    auto begin = std::clock();
-    while (!sim->finished())
-        if (auto step = sim->step(); !step)
-            return std::unexpected(step.error());
-    double ms = 1000. * (std::clock() - begin) / CLOCKS_PER_SEC;
+    double ms{};
+    if (auto completed = advanceTimed(*sim, sim->settings().limit, ms); !completed)
+        return std::unexpected(completed.error());
     if (roster)
         for (int i = 0; i < sim->agents().GetSize(); ++i) {
             const auto& start = scenario.population()[i];

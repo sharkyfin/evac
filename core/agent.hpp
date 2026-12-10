@@ -20,21 +20,38 @@ struct MotionState {
     int heading{}, readyAt{}, blockedTicks{}, padArrivalTick{-1}, padRetryAfter{};
     std::optional<Transit> transit;
 };
-struct NavigationState {
-    Path path;
-    int cursor{};
-    Reason reason{Reason::Routine}, routeReason{Reason::Routine};
+class NavigationState {
+    Path route;
+    int nextIndex{};
+    Reason plannedReason{Reason::Routine};
 
+public:
+    Reason reason{Reason::Routine};
+    const Path& path() const { return route; }
+    int cursor() const { return nextIndex; }
+    Reason routeReason() const { return plannedReason; }
+    std::optional<VertexId> next() const {
+        if (nextIndex < route.vertices.GetCount()) return route.vertices[nextIndex];
+        return std::nullopt;
+    }
+    void advance() {
+        if (nextIndex < route.vertices.GetCount()) ++nextIndex;
+    }
     void clear() {
-        path.vertices.Reset();
-        path.edges.Reset();
-        cursor = 0;
+        route.vertices.Reset();
+        route.edges.Reset();
+        nextIndex = 0;
+        plannedReason = Reason::Routine;
     }
-    void follow(Path route, Reason why) {
-        path = Move(route);
-        cursor = 1;
-        reason = routeReason = why;
+    [[nodiscard]] Status follow(Path path, Reason why) {
+        if (path.vertices.GetCount() - 1 != path.edges.GetCount())
+            return Fail(ErrorCode::InvalidState, "Некорректная форма маршрута.");
+        route = Move(path);
+        nextIndex = 1;
+        reason = plannedReason = why;
+        return {};
     }
+    [[nodiscard]] Status followStep(VertexId from, VertexId to, EdgeId edge);
 };
 struct AgentMetrics {
     int distance{}, waitTicks{}, evacuationTick{-1};

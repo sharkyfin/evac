@@ -1,7 +1,7 @@
 #include "experiment.hpp"
 #include <emscripten/bind.h>
 #include <algorithm>
-#include <ctime>
+#include <new>
 #include <climits>
 using emscripten::val;
 using namespace evac;
@@ -12,12 +12,16 @@ val answer(val value) {
     o.set("value", value);
     return o;
 }
-val failure(const char* msg) {
+val failure(Error error) {
     auto o = val::object();
     o.set("ok", false);
-    o.set("message", std::string(msg));
+    o.set("code", int(error.code));
+    o.set("message", val(error.message));
     return o;
 }
+constexpr Error missingRun{ErrorCode::NotFound, "Прогон отсутствует."};
+constexpr Error missingScene{ErrorCode::InvalidState, "Сначала создайте сцену."};
+
 val point(Point p) {
     auto v = val::array();
     v.set(0, p.x);
@@ -102,115 +106,127 @@ void writeRunMetrics(val& snapshot, const Simulation& sim, const Metrics& metric
 }
 
 class Session {
-    std::optional<Building> building;
-    Run runs[2];
-    bool paused{true}, faulted{};
+    Run runs[strategyCount];
+    bool paused{true};
+    std::optional<Error> fault;
+
+    bool hasRun(int index) const {
+        return index >= 0 && index < strategyCount && runs[index].sim.has_value();
+    }
+    const Building* layout() const {
+        for (const auto& run : runs)
+            if (run.sim) return &run.sim->layout();
+        return nullptr;
+    }
+    Status advance(int ticks) {
+        if (fault) return std::unexpected(*fault);
+        for (auto& run : runs)
+            if (run.sim)
+                if (auto result = advanceTimed(*run.sim, ticks, run.cpu); !result) {
+                    paused = true;
+                    fault = result.error();
+                    return result;
+                }
+        return {};
+    }
+    Status schedule(Event event) {
+        if (!layout()) return std::unexpected(missingScene);
+        if (fault) return std::unexpected(*fault);
+        const auto timed = [event](const Simulation& sim) {
+            Event next = event;
+            next.tick += sim.tick();
+            return next;
+        };
+        bool active = false;
+        for (auto& run : runs) {
+            if (!run.sim || run.sim->finished()) continue;
+            active = true;
+            if (auto prepared = run.sim->prepareEvent(timed(*run.sim)); !prepared) return prepared;
+        }
+        if (!active) return Fail(ErrorCode::InvalidState, "Прогон завершён.");
+        for (auto& run : runs)
+            if (run.sim && !run.sim->finished())
+                if (auto added = run.sim->schedule(timed(*run.sim)); !added) return added;
+        return {};
+    }
 
 public:
     // Обе новые симуляции создаются до переключения; ошибка конфигурации сохраняет открытую сцену.
     val reset(int map, int mode, int people, int seed, int workers, int visitors, int selfish, int vision,
               int fov, bool hazards, int limit, int capacity, int speedPercent, int simulationMode,
               int probability, int interval, int intensity, int scale) {
-        if (mode < 0 || mode > 2 || seed < 0)
-            return failure("Проверьте режим и seed.");
-        Config c;
-        c.map = Map(map);
-        c.mode = SimulationMode(simulationMode);
-        c.incidents = {probability, interval, intensity, scale};
-        c.seed = uint32_t(seed);
-        c.people = people;
-        c.employees = workers;
-        c.visitors = visitors;
-        c.selfish = selfish;
-        c.vision = vision;
-        c.fov = fov;
-        c.hazards = hazards;
-        c.limit = limit;
-        c.capacity = capacity;
-        c.speedPercent = speedPercent;
-        if (auto s = validate(c); !s)
-            return failure(s.error().message);
-        auto layout = generate(c.map, c.seed);
-        if (!layout)
-            return failure(layout.error().message);
-        auto scenario = Scenario::create(*layout, c);
-        if (!scenario) return failure(scenario.error().message);
-        std::optional<Simulation> fresh[2];
-        for (int i = 0; i < 2; ++i)
-            if (mode == 2 || mode == i) {
-                auto sim = Simulation::create(*scenario, i == 0 ? reactive : frontier);
-                if (!sim)
-                    return failure(sim.error().message);
-                fresh[i].emplace(Move(*sim));
-            }
-        for (int i = 0; i < 2; ++i) {
+        if (mode < 0 || mode > int(StrategySelection::Both) || seed < 0)
+            return failure({ErrorCode::InvalidArgument, "Проверьте режим и seed."});
+        Config config;
+        config.map = Map(map);
+        config.mode = SimulationMode(simulationMode);
+        config.incidents = {probability, interval, intensity, scale};
+        config.seed = uint32_t(seed);
+        config.people = people;
+        config.employees = workers;
+        config.visitors = visitors;
+        config.selfish = selfish;
+        config.vision = vision;
+        config.fov = fov;
+        config.hazards = hazards;
+        config.limit = limit;
+        config.capacity = capacity;
+        config.speedPercent = speedPercent;
+        auto scenario = Scenario::create(config);
+        if (!scenario) return failure(scenario.error());
+
+        std::optional<Simulation> fresh[strategyCount];
+        for (int i = 0; i < strategyCount; ++i) {
+            if (!selects(StrategySelection(mode), i)) continue;
+            auto sim = Simulation::create(*scenario, comparedStrategies[i]);
+            if (!sim) return failure(sim.error());
+            fresh[i].emplace(Move(*sim));
+        }
+        for (int i = 0; i < strategyCount; ++i) {
             runs[i].sim = Move(fresh[i]);
             runs[i].cpu = 0;
         }
-        building = *layout;
         paused = true;
-        faulted = false;
+        fault.reset();
         return answer(val(true));
     }
     val play(bool active) {
-        if (!building)
-            return failure("Сначала создайте сцену.");
-        if (faulted && active)
-            return failure("После ошибки вычисления требуется сброс.");
+        if (!layout()) return failure(missingScene);
+        if (fault && active) return failure(*fault);
         paused = !active;
         return answer(val(active));
     }
     val step(int ticks) {
-        if (!building || ticks < 0 || ticks > 36000) return failure("Недопустимый шаг.");
-        return paused ? answer(val(true)) : advance(ticks);
+        if (!layout()) return failure(missingScene);
+        if (ticks < 0 || ticks > 36000) return failure({ErrorCode::OutOfRange, "Недопустимый шаг."});
+        if (fault) return failure(*fault);
+        if (!paused)
+            if (auto result = advance(ticks); !result) return failure(result.error());
+        return answer(val(true));
     }
     val singleStep() {
-        if (!building) return failure("Сначала создайте сцену.");
+        if (!layout()) return failure(missingScene);
         paused = true;
-        return advance(1);
+        auto result = advance(1);
+        return result ? answer(val(true)) : failure(result.error());
     }
-    val advance(int ticks) {
-        if (faulted) return failure("После ошибки вычисления требуется сброс.");
-        for (auto& run : runs) {
-            if (!run.sim) continue;
-            const auto begin = std::clock();
-            for (int i = 0; i < ticks && !run.sim->finished(); ++i)
-                if (auto result = run.sim->step(); !result) {
-                    paused = true;
-                    faulted = true;
-                    return failure(result.error().message);
-                }
-            run.cpu += 1000. * (std::clock() - begin) / CLOCKS_PER_SEC;
-        }
-        return answer(val(true));
-    }
-    val event(int type, int vertex) {
-        return incident(type, vertex, 2, 3, 120, 0);
+    val alarm() {
+        auto result = schedule({0, EventType::Alarm, {}});
+        return result ? answer(val(true)) : failure(result.error());
     }
     val incident(int type, int vertex, int strength, int scale, int duration, int delay) {
-        if (!building) return failure("Сначала создайте сцену.");
         if (strength < 1 || strength > 3 || scale < 1 || scale > 5 || delay < 0 || delay > 36000)
-            return failure("Проверьте параметры происшествия.");
-        auto at = [&](int tick) {
-            return Event{tick + delay, EventType(type), VertexId(vertex), uint8_t(scale), uint8_t(strength), duration};
-        };
-        bool active = false;
-        for (auto& run : runs) {
-            if (!run.sim || run.sim->finished()) continue;
-            active = true;
-            if (auto prepared = run.sim->prepareEvent(at(run.sim->tick())); !prepared)
-                return failure(prepared.error().message);
-        }
-        if (!active) return failure("Прогон завершён.");
-        for (auto& run : runs)
-            if (run.sim && !run.sim->finished())
-                if (auto added = run.sim->schedule(at(run.sim->tick())); !added)
-                    return failure(added.error().message);
-        return answer(val(true));
+            return failure({ErrorCode::InvalidArgument, "Проверьте параметры происшествия."});
+        auto result = schedule({delay, EventType(type), VertexId(vertex), uint8_t(scale), uint8_t(strength), duration});
+        return result ? answer(val(true)) : failure(result.error());
     }
     val eventTargets(int type, int floor) const {
-        if (!building || floor < 0 || floor >= building->floors())
-            return failure("Неизвестный этаж.");
+        const auto* building = layout();
+        if (!building) return failure(missingScene);
+        if (floor < 0 || floor >= building->floors())
+            return failure({ErrorCode::OutOfRange, "Неизвестный этаж."});
+        if (type < int(EventType::Alarm) || type > int(EventType::ReleaseZone))
+            return failure({ErrorCode::InvalidArgument, "Неизвестный тип происшествия."});
         auto targets = val::array();
         for (int y = 0; y < building->height(); ++y)
             for (int x = 0; x < building->width(); ++x) {
@@ -225,8 +241,8 @@ public:
         return answer(targets);
     }
     val geometry() const {
-        if (!building)
-            return failure("Сначала создайте сцену.");
+        const auto* building = layout();
+        if (!building) return failure(missingScene);
         const auto& b = *building;
         auto o = val::object(), tiles = val::array(), edges = val::array(),
              rises = val::array(), signs = val::array(), wells = val::array();
@@ -250,7 +266,7 @@ public:
             return {};
         });
         if (!s)
-            return failure(s.error().message);
+            return failure(s.error());
         o.set("tiles", tiles);
         o.set("edges", edges);
         for (int i = 0; i < b.wells().GetSize(); ++i) {
@@ -270,7 +286,7 @@ public:
         return answer(o);
     }
     val summary(int mode) const {
-        if (mode < 0 || mode > 1 || !runs[mode].sim) return failure("Прогон отсутствует.");
+        if (!hasRun(mode)) return failure(missingRun);
         const auto& sim = *runs[mode].sim;
         auto summary = val::object();
         summary.set("tick", sim.tick());
@@ -279,17 +295,19 @@ public:
         return answer(summary);
     }
     val watch(int mode, int id) {
-        if (mode < 0 || mode > 1 || !runs[mode].sim) return failure("Прогон отсутствует.");
-        if (auto result = runs[mode].sim->watchAgent(id); !result) return failure(result.error().message);
+        if (!hasRun(mode)) return failure(missingRun);
+        if (auto result = runs[mode].sim->watchAgent(id); !result) return failure(result.error());
         return answer(val(true));
     }
     val layers(int mode, int floor) {
-        if (mode < 0 || mode > 1 || !runs[mode].sim || floor < 0 || floor >= building->floors())
-            return failure("Неизвестный этаж или прогон.");
+        if (!hasRun(mode)) return failure(missingRun);
         auto& sim = *runs[mode].sim;
+        const auto* building = &sim.layout();
+        if (floor < 0 || floor >= building->floors())
+            return failure({ErrorCode::OutOfRange, "Неизвестный этаж."});
         for (auto& run : runs)
             if (run.sim)
-                if (auto enabled = run.sim->enableTelemetry(); !enabled) return failure(enabled.error().message);
+                if (auto enabled = run.sim->enableTelemetry(); !enabled) return failure(enabled.error());
         auto rows = val::array(), exits = val::array(), result = val::object();
         for (int y = 0; y < building->height(); ++y)
             for (int x = 0; x < building->width(); ++x) {
@@ -314,7 +332,7 @@ public:
         return answer(result);
     }
     val incidentLog(int mode) const {
-        if (mode < 0 || mode > 1 || !runs[mode].sim) return failure("Прогон отсутствует.");
+        if (!hasRun(mode)) return failure(missingRun);
         const auto& sim = *runs[mode].sim;
         const auto& script = sim.script();
         auto rows = val::array();
@@ -335,13 +353,12 @@ public:
         return answer(rows);
     }
     val snapshot(int mode) {
-        if (mode < 0 || mode > 1 || !runs[mode].sim)
-            return failure("Прогон отсутствует.");
+        if (!hasRun(mode)) return failure(missingRun);
         auto& run = runs[mode];
         const auto& sim = *run.sim;
         const auto metrics = measure(sim);
         if (auto packed = packActiveAgents(run, metrics.active); !packed)
-            return failure(packed.error().message);
+            return failure(packed.error());
 
         // slice копирует снимок в JS до следующего вызова и возможного роста памяти WASM.
         const auto& data = run.snapshot;
@@ -369,10 +386,12 @@ public:
         return answer(result);
     }
     val inspect(int mode, int id, int floor) const {
-        if (mode < 0 || mode > 1 || !runs[mode].sim || id < 0 || id >= runs[mode].sim->agents().GetSize() ||
-            floor < 0 || floor >= building->floors())
-            return failure("Неизвестный агент.");
-        const auto& a = runs[mode].sim->agents()[id];
+        if (!hasRun(mode)) return failure(missingRun);
+        const auto& sim = *runs[mode].sim;
+        const auto* building = &sim.layout();
+        if (id < 0 || id >= sim.agents().GetSize() || floor < 0 || floor >= building->floors())
+            return failure({ErrorCode::OutOfRange, "Неизвестный агент или этаж."});
+        const auto& a = sim.agents()[id];
         auto o = val::object(), route = val::array(), visible = val::array(), known = val::array();
         for (int i = 0; i < a.knowledge.visible.GetSize(); ++i)
             visible.set(i, point(building->point(a.knowledge.visible[i])));
@@ -382,7 +401,7 @@ public:
                 if (a.knowledge.knows(building->cell(at).vertex))
                     known.call<void>("push", building->index(at));
             }
-        const auto& trace = runs[mode].sim->agentTrace();
+        const auto& trace = sim.agentTrace();
         auto history = val::array(), search = val::array();
         if (trace.agent == id) {
             for (int i = 0; i < trace.size; ++i) history.set(i, point(building->point(trace.position(i))));
@@ -399,13 +418,11 @@ public:
         o.set("history", history);
         o.set("search", search);
         o.set("blockedTicks", a.motion.blockedTicks);
-        o.set("heading", a.motion.heading);
         route.call<void>("push", point(building->point(a.motion.at)));
         if (a.destination())
             route.call<void>("push", point(building->point(*a.destination())));
-        for (int i = a.navigation.cursor; i < a.navigation.path.vertices.GetCount(); ++i)
-            route.call<void>("push", point(building->point(a.navigation.path.vertices[i])));
-        o.set("id", id);
+        for (int i = a.navigation.cursor(); i < a.navigation.path().vertices.GetCount(); ++i)
+            route.call<void>("push", point(building->point(a.navigation.path().vertices[i])));
         o.set("visible", visible);
         o.set("known", known);
         o.set("route", route);
@@ -415,20 +432,23 @@ public:
         o.set("exits", a.knowledge.exits);
         o.set("angle", a.traits.angle);
         o.set("radius", a.traits.radius);
-        const int smoke = runs[mode].sim->state().cells[a.motion.at.Index()].smoke;
-        const bool dark = runs[mode].sim->state().darkFloors[building->point(a.motion.at).level()];
+        const int smoke = sim.state().cells[a.motion.at.Index()].smoke;
+        const bool dark = sim.state().darkFloors[building->point(a.motion.at).level()];
         o.set("smoke", smoke);
         o.set("dark", dark);
         o.set("speed", a.traits.speed);
         o.set("selfish", a.traits.selfishness);
         return answer(o);
     }
-    std::string csv() const {
+    val csv() const try {
+        if (!layout()) return failure(missingScene);
         auto out = csvHeader();
         for (const auto& r : runs)
             if (r.sim)
                 out += csvRow(*r.sim, r.cpu);
-        return out;
+        return answer(val(out));
+    } catch (const std::bad_alloc&) {
+        return failure({ErrorCode::Allocation, "Недостаточно памяти для CSV."});
     }
 };
 } // namespace
@@ -439,7 +459,7 @@ EMSCRIPTEN_BINDINGS(evac_session) {
         .function("play", &Session::play)
         .function("step", &Session::step)
         .function("singleStep", &Session::singleStep)
-        .function("event", &Session::event)
+        .function("alarm", &Session::alarm)
         .function("incident", &Session::incident)
         .function("incidentLog", &Session::incidentLog)
         .function("summary", &Session::summary)

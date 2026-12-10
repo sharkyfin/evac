@@ -67,7 +67,7 @@ struct LocalStep {
     EdgeId edge;
 };
 // Пустой путь — осмотреться. У одиночного шага нет собственных буферов.
-using Plan = std::variant<LocalStep, Path>;
+using Plan = std::variant<Path, LocalStep>;
 
 class Exploration {
     Counters& stats;

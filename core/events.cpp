@@ -179,6 +179,8 @@ Status applyHazard(const Building& building, WorldState& world, EventSchedule& s
     switch (event.type) {
     case EventType::DarkenFloor:
     case EventType::LightFloor:
+        if (world.darkFloors.GetSize() != building.floors())
+            return Fail(ErrorCode::InvalidState, "Освещение здания не инициализировано.");
         world.darkFloors[building.point(event.target).level()] = event.type == EventType::DarkenFloor;
         return {};
     case EventType::RestrictZone:
