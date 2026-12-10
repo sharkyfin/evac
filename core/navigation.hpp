@@ -1,6 +1,7 @@
 #pragma once
 
 #include "agent.hpp"
+#include "diagnostics.hpp"
 #include "algorithms/ShortestPath.hpp"
 #include "algorithms/Traversal.hpp"
 #include <ctime>
@@ -46,6 +47,11 @@ struct SearchWorkspace {
     BfsWorkspace bfs;
     DijkstraWorkspace<int> dijkstra;
     bool profile{};
+    AgentTrace* observer{};
+
+    SearchTrace* traceFor(AgentId id) const {
+        return observer && observer->agent == int(id) ? &observer->search : nullptr;
+    }
 
     template <class Search>
     auto measure(Counters& stats, Search run) {

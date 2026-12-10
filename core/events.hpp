@@ -12,15 +12,32 @@ enum class EventType {
     Spread,
     Smoke,
     Arrival,
-    Departure
+    Departure,
+    DarkenFloor,
+    LightFloor,
+    CloseStairs,
+    OpenStairs,
+    AddObstacle,
+    RemoveObstacle,
+    RestrictZone,
+    ReopenZone,
+    DisableSign,
+    EnableSign,
+    ClearSmoke,
+    Extinguish,
+    SmokeWave,
+    FadeSmoke,
+    ReleaseZone
 };
 struct Event {
     int tick{};
     EventType type{};
     VertexId target;
-    uint8_t waves{1}; // Используется распространением огня.
+    uint8_t waves{3};
+    uint8_t strength{2};
+    int duration{120};
 };
-[[nodiscard]] Status validateTarget(EventType type, Tile tile);
+[[nodiscard]] Status validateTarget(EventType type, const Cell&);
 
 // Прошедшие события сохраняются для отчёта. Вставки не меняют порядок уже
 // назначенных событий того же такта, даже если они порождают новые волны.

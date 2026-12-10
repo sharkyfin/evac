@@ -16,14 +16,25 @@ class Simulation {
     int clock{}, evacuated{};
     Counters stats;
     SearchWorkspace search;
+    DynamicArray<CellTelemetry> telemetry;
+    AgentTrace observedAgent;
+    int telemetryStart{-1};
     std::optional<Error> fault;
     void evacuate(Agent&);
-    Status apply(Event);
+    void raiseAlarm();
+    void arriveHelicopter();
+    Status departHelicopter();
+    Status applyEvent(Event);
     Status applyEvents();
     void serviceExits();
+    void serviceExit(Agent&);
     Status collectIntents();
-    void countClaims();
+    Status collectIntent(Agent&);
+    void updateRestingState(Agent&);
+    void recordClaims();
+    void recordWaitingTime();
     Status prepare(const Scenario&);
+    Status spawnPopulation(const Scenario&);
     Status tickOnce();
     Simulation(const Building& b, Config c, Strategy s) : building(b), config(c), strategy(s) {}
 
@@ -32,6 +43,11 @@ public:
     [[nodiscard]] static Result<Simulation> create(const Scenario&, Strategy);
     [[nodiscard]] static Result<Simulation> create(const Building&, Config, Strategy);
     [[nodiscard]] Status step();
+    [[nodiscard]] Status enableTelemetry();
+    [[nodiscard]] Status watchAgent(int id);
+    const auto& cellTelemetry() const { return telemetry; }
+    const AgentTrace& agentTrace() const { return observedAgent; }
+    int telemetrySince() const { return telemetryStart; }
     // Для парного ввода резервируем место в обоих прогонах до фиксации события.
     [[nodiscard]] Status prepareEvent(Event);
     [[nodiscard]] Status schedule(Event);

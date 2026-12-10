@@ -684,23 +684,6 @@ function floorModel(b, f) {
               : ['#bfb7ae', '#c8bfb4'];
       const tileColor = t === 9 ? '#90b688' : t === 10 ? '#c6af71' : floorColors[(x + y) % 2];
       p.part(x, -0.21, y, 0.995, 0.42, 0.995, tileColor);
-      // Стрелки совпадают с одноклеточными указателями, которые читает агент.
-      if (b.arrows[idx] >= 0) {
-        const angle = (b.arrows[idx] * Math.PI) / 2;
-        for (const side of [-1, 1])
-          p.part(
-            x - Math.sin(angle) * side * 0.105,
-            0.022,
-            y + Math.cos(angle) * side * 0.105,
-            0.36,
-            0.035,
-            0.082,
-            '#35896b',
-            cube,
-            1,
-            -angle + side * 0.78,
-          );
-      }
       if (t === 1 || t === 2) {
         let front = x === w - 1 || y === h - 1,
           height = outer ? (front ? 0.85 : 2.1) : 1.9;
@@ -745,6 +728,59 @@ function floorModel(b, f) {
     }
   return p.finish();
 }
+const signFace = new T.PlaneGeometry(1.02, 0.3);
+const signMaterials = new Map();
+const unlitSign = new T.MeshBasicMaterial({ color: '#283134' });
+
+function illuminatedSign(text) {
+  if (signMaterials.has(text)) return signMaterials.get(text);
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 76;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#075440';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = '#e0f9ee';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(5, 5, 246, 66);
+  ctx.fillStyle = '#f1fff8';
+  ctx.font = 'bold 34px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 128, 40);
+  const texture = new T.CanvasTexture(canvas);
+  texture.colorSpace = T.SRGBColorSpace;
+  const mat = new T.MeshBasicMaterial({ map: texture, toneMapped: false });
+  signMaterials.set(text, mat);
+  return mat;
+}
+
+function buildSigns(layout, floor, deck) {
+  const signs = new Map();
+  const area = layout.width * layout.height;
+  const brackets = new Parts();
+  for (const [index, direction] of layout.signs) {
+    if (Math.floor(index / area) !== floor) continue;
+    const x = index % layout.width, z = Math.floor((index % area) / layout.width);
+    const y = 2.45;
+    brackets.part(x, y, z, 1.08, 0.34, 0.13, '#243137');
+    for (const offset of [-0.36, 0.36])
+      brackets.part(x + offset, y + 0.25, z, 0.045, 0.2, 0.045, '#3e474b');
+    const faces = [0, 1].map((side) => {
+      const arrow = (side === 0 ? ['→', '↓', '←', '↑'] : ['←', '↑', '→', '↓'])[direction];
+      const board = illuminatedSign(arrow ? 'ВЫХОД ' + arrow : layout.tiles[index] === 10 ? 'ПЛОЩАДКА' : 'ВЫХОД');
+      const face = new T.Mesh(signFace, board);
+      face.position.set(x, y, z + (side === 0 ? 0.071 : -0.071));
+      face.rotation.y = side * Math.PI;
+      deck.add(face);
+      return { face, board };
+    });
+    signs.set(index, faces);
+  }
+  deck.add(brackets.finish());
+  return signs;
+}
+
 function lines(data, color, opacity) {
   const geo = new T.BufferGeometry();
   geo.setAttribute('position', new T.Float32BufferAttribute(data, 3));
@@ -810,7 +846,7 @@ export class Scenery {
   }
   reset(b) {
     this.b = b;
-    this.heliphase = 0;
+    this.helicopterProgress = 0;
     this.clearActors();
     this.clearOverlay();
     for (const group of [this.stack, this.district, this.buildingModel, this.chopper])
@@ -867,7 +903,7 @@ export class Scenery {
         paint.part(x, 0.06, z, 1.1, 0.04, 0.25, '#fff1b4');
         deck.add(heli, paint.finish());
       }
-      return { deck, shell };
+      return { deck, shell, signs: buildSigns(b, f, deck) };
     });
     this.side.camera.position.set(13, b.floors * 0.7 + 6, 18);
     this.side.camera.lookAt(0, b.floors * 0.63, 0);
@@ -974,125 +1010,177 @@ export class Scenery {
     this.redraw = true;
     while (this.highlight.children.length) disposeGroup(this.highlight.children[0]);
   }
-  overlay(detail, flags, s) {
+  drawTrail(points, color, height) {
+    const data = [];
+    for (let i = 1; i < points.length; i++) {
+      const from = points[i - 1], to = points[i];
+      if (this.visibleEdge(from, to))
+        data.push(from[0], this.surface(from) + height, from[1], to[0], this.surface(to) + height, to[1]);
+    }
+    if (data.length) this.highlight.add(lines(data, color, 1));
+  }
+  addAgentLayers(parts, detail, flags) {
+    if (flags.memory && detail.route.length) {
+      const [agentX, agentZ] = detail.route[0];
+      for (const index of detail.known) {
+        const x = index % this.b.width, z = Math.floor(index / this.b.width) % this.b.height;
+        if (Math.abs(agentX - x) > 12 || Math.abs(agentZ - z) > 12) continue;
+        parts.part(x, this.surface([x, z, this.floor]) + 0.06, z, 0.34, 0.02, 0.34, '#65d4d7', cube, 0.42);
+      }
+    }
+    if (flags.sight)
+      for (const at of detail.visible)
+        if (this.onCut(at)) parts.part(at[0], this.surface(at) + 0.17, at[1], 0.86, 0.05, 0.86, '#9b95e2', cube, 0.52);
+    if (flags.path) {
+      this.drawTrail(detail.route, 0x985af1, 0.47);
+      for (const at of detail.route)
+        if (this.onCut(at)) parts.part(at[0], this.surface(at) + 0.32, at[1], 0.28, 0.22, 0.28, '#9863dc', ball);
+    }
+    if (flags.history) this.drawTrail(detail.history, 0x4cdac6, 0.25);
+    if (!flags.search) return;
+    for (const [i, at] of detail.search.entries()) {
+      const size = i < 32 ? 0.54 : 0.32;
+      parts.part(at[0], this.surface(at) + 0.16, at[1], size, 0.06, size, '#baa0fa', cube, 0.66);
+    }
+    const target = detail.searchTarget;
+    if (target && this.onCut(target))
+      parts.part(target[0], this.surface(target) + 0.52, target[1], 0.56, 0.56, 0.56, '#ffd083', ball);
+  }
+  addHazardLayers(parts, snapshot) {
+    const signs = this.levels[this.floor].signs;
+    for (const faces of signs.values())
+      for (const { face, board } of faces) face.material = board;
+    for (const [x, z, floor, type, smoke, signOff] of snapshot.hazards) {
+      if (floor !== this.floor) continue;
+      const at = [x, z, floor], y = this.surface(at);
+      if (signOff)
+        for (const { face } of signs.get(this.cellIndex(at)) || []) face.material = unlitSign;
+      if (type === 1) parts.part(x, y + 0.8, z, 1, 1.6, 0.42, '#ba6149');
+      if (type === 2) parts.part(x, y + 0.89, z, 0.65, 1.55, 0.65, '#f78835', ball);
+      if (type === 4) parts.part(x, y + 0.38, z, 0.83, 0.76, 0.83, '#9a6249');
+      if (type === 5) parts.part(x, y + 0.07, z, 0.94, 0.1, 0.94, '#d65562', cube, 0.52);
+      if (smoke)
+        parts.part(x + 0.13, y + 1.1 + smoke * 0.24, z, 0.38 + smoke * 0.21, 0.55 + smoke * 0.22,
+          0.44 + smoke * 0.2, '#69747d', ball, [0.2, 0.35, 0.55][smoke - 1]);
+    }
+  }
+  addDensity(parts, snapshot) {
+    const bins = new Map();
+    for (const [, x, z, , , , , , , owner] of snapshot.people) {
+      if (owner !== this.floor) continue;
+      const column = Math.floor(x / 4), row = Math.floor(z / 4);
+      const key = row * this.b.width + column;
+      bins.set(key, (bins.get(key) || 0) + 1);
+    }
+    for (const [index, count] of bins)
+      parts.part((index % this.b.width) * 4 + 1.5, 0.07, Math.floor(index / this.b.width) * 4 + 1.5,
+        3.9, 0.035, 3.9, '#3998f3', cube, Math.min(7, count) / 10 + 0.12);
+  }
+  addTelemetry(parts, flags, telemetry) {
+    for (const [x, z, visits, conflicts] of telemetry.cells) {
+      const y = this.surface([x, z, this.floor]);
+      if (flags.visits && visits)
+        parts.part(x, y + 0.09, z, 0.76, 0.03, 0.76, '#42d8ba', cube, Math.min(7, visits) / 10 + 0.12);
+      if (flags.heat && conflicts)
+        parts.part(x, y + 0.12, z, 0.61, 0.05, 0.61, '#f2a04b', cube, Math.min(7, conflicts) / 10 + 0.12);
+    }
+    if (flags.exitFlow)
+      for (const [x, z, , , evacuated, closed] of telemetry.exits)
+        parts.part(x, 0.2 + Math.min(12, evacuated) * 0.05, z,
+          0.65, 0.4 + Math.min(12, evacuated) * 0.1, 0.65, closed ? '#ee6663' : '#98e968', cube, 0.8);
+  }
+  overlay(detail, flags, snapshot, telemetry = null) {
     this.clearOverlay();
     if (flags.graph && !this.graph) this.graph = this.graphLayer();
     if (this.graph) this.graph.visible = flags.graph;
+    this.main.renderer.toneMappingExposure = snapshot.dark[this.floor] ? 0.34 : 1.16;
     const parts = new Parts();
-    if (detail && flags.sight) {
-      for (const [x, z, f] of detail.visible)
-        if (this.onCut([x, z, f]))
-          parts.part(x, this.surface([x, z, f]) + 0.17, z, 0.88, 0.05, 0.88, '#9b95e2', cube, 0.52);
-    }
-    if (detail && flags.path) {
-      const points = detail.route.filter((p) => this.onCut(p)),
-        data = [];
-      for (let i = 1; i < detail.route.length; i++) {
-        const a = detail.route[i - 1],
-          b = detail.route[i];
-        if (this.visibleEdge(a, b))
-          data.push(a[0], this.surface(a) + 0.47, a[1], b[0], this.surface(b) + 0.47, b[1]);
-      }
-      if (data.length) this.highlight.add(lines(data, 0x4d179c, 1));
-      for (const pt of points)
-        parts.part(pt[0], this.surface(pt) + 0.32, pt[1], 0.28, 0.22, 0.28, '#9863dc', ball);
-    }
-    for (const [x, z, f, t] of s.hazards)
-      if (this.onCut([x, z, f])) {
-        const y = this.surface([x, z, f]);
-        if (t === 1) parts.part(x, y + 0.8, z, 1, 1.6, 0.42, '#ba6149');
-        else {
-          parts.part(
-            x,
-            y + 0.89,
-            z,
-            0.65,
-            t === 2 ? 1.55 : 0.75,
-            0.65,
-            t === 2 ? '#f78835' : '#686f76',
-            ball,
-          );
-          parts.part(x + 0.17, y + 1.72, z, 0.53, 0.69, 0.48, '#656875', ball, 0.7);
-        }
-      }
-    if (flags.heat)
-      for (const [, x, z, f, , state, , , , owner, upper] of s.people)
-        if ((owner === this.floor || upper === this.floor) && state === 4)
-          parts.part(x, (f - this.floor) * this.b.floorHeight + 0.11, z, 0.95, 0.05, 0.95, '#dc8060');
+    this.addHazardLayers(parts, snapshot);
+    if (detail) this.addAgentLayers(parts, detail, flags);
+    if (flags.density) this.addDensity(parts, snapshot);
+    if (telemetry) this.addTelemetry(parts, flags, telemetry);
     this.highlight.add(parts.finish());
   }
-  snapshot(s, teleport = false) {
+  createActor(id, model, detailed, x, z) {
+    const source = this.models[model],
+      root = detailed ? clone(source.scene) : new T.Group();
+    root.userData.agent = id;
+    const mixer = detailed ? new T.AnimationMixer(root) : null;
+    const actor = { root, mixer, detailed, actions: {}, dest: new T.Vector3(), start: new T.Vector3() };
+    if (detailed) {
+      root.scale.setScalar(source.scale);
+      root.traverse((o) => {
+        if (o.isMesh) o.castShadow = true;
+      });
+      for (const clip of source.clips) actor.actions[clip.name] = mixer.clipAction(clip);
+    } else {
+      const body = new T.Mesh(tube, material(['#5f7596', '#7b6e89', '#88a1a0', '#849493'][model % 4]));
+      body.position.y = 0.79;
+      body.scale.set(0.32, 1.45, 0.29);
+      const head = new T.Mesh(ball, material('#b59579'));
+      head.position.y = 1.72;
+      head.scale.setScalar(0.32);
+      root.add(body, head);
+    }
+    this.actors.set(id, actor);
+    this.main.scene.add(root);
+    root.position.set(x, 0, z);
+    return actor;
+  }
+  animateActor(actor, state, moving, speed, alarm) {
+    if (!actor.mixer) return;
+    const name =
+      state === 5 ? 'RecieveHit' : moving ? (alarm ? 'Run' : 'Walk') : state === 1 ? 'SitDown' : 'Idle';
+    if (actor.name !== name) {
+      actor.actions[actor.name]?.fadeOut(0.12);
+      const action = actor.actions[name];
+      action.reset().fadeIn(0.12).play();
+      if (name === 'SitDown') {
+        action.setLoop(T.LoopOnce, 1);
+        action.clampWhenFinished = true;
+      }
+      actor.name = name;
+    }
+    actor.mixer.timeScale = moving ? speed / 125 : 1;
+  }
+  updateActors(snapshot, teleport = false) {
     const visible = new Set();
-    for (const [id, x, z, f, heading, state, model, speed, moving, owner, upper] of s.people) {
-      if (this.floor !== owner && this.floor !== upper) continue;
+    for (const [id, x, z, elevation, heading, state, model, speed, moving, lowerFloor, upperFloor] of snapshot.people) {
+      if (this.floor !== lowerFloor && this.floor !== upperFloor) continue;
       visible.add(id);
       const center = this.controls.target;
       const detailed =
-        s.total <= 200 || (this.main.camera.zoom > 1.3 && Math.hypot(x - center.x, z - center.z) < 8);
-      let a = this.actors.get(id);
-      if (a && a.detailed !== detailed) {
-        this.releaseActor(a);
-        a = null;
+        snapshot.total <= 200 || (this.main.camera.zoom > 1.3 && Math.hypot(x - center.x, z - center.z) < 8);
+      let actor = this.actors.get(id);
+      if (actor && actor.detailed !== detailed) {
+        this.releaseActor(actor);
+        actor = null;
       }
-      if (!a) {
-        const source = this.models[model],
-          root = detailed ? clone(source.scene) : new T.Group();
-        root.userData.agent = id;
-        const mixer = detailed ? new T.AnimationMixer(root) : null;
-        a = { root, mixer, detailed, actions: {}, dest: new T.Vector3(), start: new T.Vector3() };
-        if (detailed) {
-          root.scale.setScalar(source.scale);
-          root.traverse((o) => {
-            if (o.isMesh) o.castShadow = true;
-          });
-          for (const clip of source.clips) a.actions[clip.name] = mixer.clipAction(clip);
-        } else {
-          const body = new T.Mesh(tube, material(['#5f7596', '#7b6e89', '#88a1a0', '#849493'][model % 4]));
-          body.position.y = 0.79;
-          body.scale.set(0.32, 1.45, 0.29);
-          const head = new T.Mesh(ball, material('#b59579'));
-          head.position.y = 1.72;
-          head.scale.setScalar(0.32);
-          root.add(body, head);
-        }
-        this.actors.set(id, a);
-        this.main.scene.add(root);
-        root.position.set(x, 0, z);
-      }
-      a.start.copy(a.root.position);
-      a.dest.set(x, (f - this.floor) * this.b.floorHeight, z);
-      if (teleport) a.start.copy(a.dest);
-      a.root.rotation.y = [Math.PI / 2, 0, -Math.PI / 2, Math.PI][heading];
-      if (!a.mixer) continue;
-      const name =
-        state === 5 ? 'RecieveHit' : moving ? (s.alarm ? 'Run' : 'Walk') : state === 1 ? 'SitDown' : 'Idle';
-      if (a.name !== name) {
-        a.actions[a.name]?.fadeOut(0.12);
-        const action = a.actions[name];
-        action.reset().fadeIn(0.12).play();
-        if (name === 'SitDown') {
-          action.setLoop(T.LoopOnce, 1);
-          action.clampWhenFinished = true;
-        }
-        a.name = name;
-      }
-      a.mixer.timeScale = moving ? speed / 125 : 1;
+      actor ??= this.createActor(id, model, detailed, x, z);
+      actor.start.copy(actor.root.position);
+      actor.dest.set(x, (elevation - this.floor) * this.b.floorHeight, z);
+      if (teleport) actor.start.copy(actor.dest);
+      actor.root.rotation.y = [Math.PI / 2, 0, -Math.PI / 2, Math.PI][heading];
+      this.animateActor(actor, state, moving, speed, snapshot.alarm);
     }
     for (const [id, a] of this.actors)
       if (!visible.has(id)) {
         this.releaseActor(a);
         this.actors.delete(id);
       }
-    if (s.helicopter || this.heliphase > 0) this.redrawSide = true;
-    this.heliphase = s.helicopter ? Math.min(1, this.heliphase + 0.16) : Math.max(0, this.heliphase - 0.12);
-    this.chopper.visible = this.b.map === 2 && this.heliphase > 0;
+    this.updateHelicopter(snapshot.helicopter);
+  }
+  updateHelicopter(landed) {
+    if (landed || this.helicopterProgress > 0) this.redrawSide = true;
+    this.helicopterProgress = landed ? Math.min(1, this.helicopterProgress + 0.16) : Math.max(0, this.helicopterProgress - 0.12);
+    this.chopper.visible = this.b.map === 2 && this.helicopterProgress > 0;
     if (this.roofHelicopter) {
       this.roofHelicopter.visible = this.chopper.visible;
-      this.roofHelicopter.position.y = 0.28 + (1 - this.heliphase) * 7;
+      this.roofHelicopter.position.y = 0.28 + (1 - this.helicopterProgress) * 7;
     }
     this.chopper.position.set(
-      (1 - this.heliphase) * 4,
-      this.b.floors * 1.35 + 0.24 + (1 - this.heliphase) * 1.8,
+      (1 - this.helicopterProgress) * 4,
+      this.b.floors * 1.35 + 0.24 + (1 - this.helicopterProgress) * 1.8,
       0,
     );
   }

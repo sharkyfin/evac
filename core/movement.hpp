@@ -1,5 +1,6 @@
 #pragma once
 #include "agent.hpp"
+#include "diagnostics.hpp"
 #include "world_state.hpp"
 namespace evac {
 struct Intent {
@@ -17,6 +18,7 @@ struct Movement {
     DynamicArray<Agent>& people;
     Counters& stats;
     int clock;
+    CellTelemetry* telemetry{};
     [[nodiscard]] Status advanceTransit(Agent&);
     [[nodiscard]] Status resolveIntents(DynamicArray<Intent>& intents);
 

@@ -40,7 +40,7 @@ struct Cell {
     Tile tile{Tile::Floor};
     VertexId vertex{-1};
     PassageId passage{-1}; // Общий идентификатор маршей и двух порогов между этажами.
-    int8_t arrow{-1}; // Направление видимой разметки пути эвакуации.
+    int8_t sign{-1}; // 0–3 задают направление, 4 отмечает сам выход.
     int8_t rise{}; // Высота центра пути в подступенках над плитой своего этажа.
 };
 using GridGraph = UndirectedGraph<Point, int>;
@@ -136,7 +136,15 @@ public:
 // Принимает ещё не индексированную планировку, возвращает проверенную связную топологию.
 [[nodiscard]] Result<Building> materialize(const Layout& layout);
 [[nodiscard]] Result<Building> generate(Map map, uint32_t seed);
+enum class SimulationMode { Realistic };
+struct IncidentSettings {
+    int probability{65}; // Проценты за интервал.
+    int interval{240};   // Такты.
+    int intensity{2}, scale{3}; // Дым 1–3, радиус и число волн 1–5.
+};
 struct Config {
+    SimulationMode mode{SimulationMode::Realistic};
+    IncidentSettings incidents;
     Map map{Map::Evolution};
     uint32_t seed{42};
     int people{200}, employees{35}, visitors{35}, selfish{30}, vision{6}, fov{120};

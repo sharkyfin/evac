@@ -25,32 +25,59 @@ Result<Scenario> Scenario::create(const Building& b, Config c, const DynamicArra
 }
 
 Status Scenario::generateEvents(const DynamicArray<VertexId>& places) {
-    if (config.hazards) {
-        GraphRandom eventsRng(config.seed ^ 0x5ca11u);
-        auto pick = eventsRng.Index(places.GetSize());
-        if (!pick)
-            return std::unexpected(pick.error());
-        VertexId fire = places[*pick];
-        for (auto e : {Event{config.alarmTick + 40, EventType::Smoke, fire},
-                       Event{config.alarmTick + 60, EventType::Ignite, fire}})
-            if (auto s = script.add(building, 0, e); !s)
-                return s;
-        DynamicArray<VertexId> doors;
-        for (int i = 0; i < building.graph().VertexCount(); ++i)
-            if (building.tile(VertexId(i)) == Tile::Door)
-                if (auto s = doors.Append(VertexId(i)); !s)
-                    return s;
-        if (!doors.IsEmpty()) {
-            auto door = eventsRng.Index(doors.GetSize());
-            if (!door)
-                return std::unexpected(door.error());
-            if (auto s = script.add(building, 0, {config.alarmTick + 30, EventType::Block, doors[*door]}); !s)
-                return s;
-            if (auto s = script.add(building, 0, {config.alarmTick + 220, EventType::Unblock, doors[*door]}); !s)
-                return s;
+    if (auto result = script.add(building, 0, {config.alarmTick, EventType::Alarm, {}}); !result) return result;
+    if (!config.hazards || !config.incidents.probability) return {};
+
+    struct IncidentType { EventType start, recovery; };
+    const IncidentType types[]{
+        {EventType::Ignite, EventType::Ignite},
+        {EventType::DarkenFloor, EventType::LightFloor},
+        {EventType::Block, EventType::Unblock},
+        {EventType::Smoke, EventType::Smoke},
+        {EventType::RestrictZone, EventType::RestrictZone},
+        {EventType::CloseStairs, EventType::OpenStairs},
+        {EventType::AddObstacle, EventType::RemoveObstacle},
+        {EventType::DisableSign, EventType::EnableSign},
+        {EventType::CloseExit, EventType::OpenExit},
+    };
+    constexpr int typeCount = sizeof(types) / sizeof(types[0]);
+    DynamicArray<VertexId> targets[typeCount];
+    for (int i = 0; i < building.graph().VertexCount(); ++i) {
+        const VertexId vertex(i);
+        const auto& cell = building.cell(building.point(vertex));
+        for (int type : {2, 5, 7, 8})
+            if (validateTarget(types[type].start, cell))
+                if (auto added = targets[type].Append(vertex); !added) return added;
+    }
+
+    GraphRandom rng(config.seed ^ 0x5ca11u);
+    const auto& settings = config.incidents;
+    bool firstIncident = true;
+    for (int tick = config.alarmTick + settings.interval / 4; tick < config.limit; tick += settings.interval) {
+        auto roll = rng.Index(100);
+        if (!roll) return std::unexpected(roll.error());
+        if (*roll >= settings.probability) continue;
+        auto choice = rng.Index(typeCount);
+        if (!choice) return std::unexpected(choice.error());
+        const int type = firstIncident ? 0 : *choice;
+        firstIncident = false;
+        const bool usesDedicatedTargets = type == 2 || type == 5 || type == 7 || type == 8;
+        const auto& eligible = usesDedicatedTargets ? targets[type] : places;
+        if (eligible.IsEmpty()) continue;
+        auto target = rng.Index(eligible.GetSize());
+        if (!target) return std::unexpected(target.error());
+        const auto incident = types[type];
+        const int duration = settings.interval / 2 + settings.scale * 20;
+        Event event{tick, incident.start, eligible[*target], uint8_t(settings.scale),
+                    uint8_t(settings.intensity), duration};
+        if (auto result = script.add(building, 0, event); !result) return result;
+        if (incident.recovery != incident.start) {
+            event.tick += duration;
+            event.type = incident.recovery;
+            if (auto result = script.add(building, 0, event); !result) return result;
         }
     }
-    return script.add(building, 0, {config.alarmTick, EventType::Alarm, {}});
+    return {};
 }
 
 Status Scenario::generatePopulation(DynamicArray<VertexId>& places) {

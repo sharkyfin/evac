@@ -17,6 +17,13 @@ Status validate(const Config& c) {
     if (c.limit < 1 || c.limit > 36000 || c.alarmTick < 0 || c.alarmTick > 36000 || c.speedPercent < 50 ||
         c.speedPercent > 150 || c.capacity < 1)
         return Fail(ErrorCode::InvalidArgument, "Недопустимое время или вместимость.");
+    if (c.mode != SimulationMode::Realistic)
+        return Fail(ErrorCode::InvalidArgument, "Неизвестный режим симуляции.");
+    const auto& incidents = c.incidents;
+    if (incidents.probability < 0 || incidents.probability > 100 || incidents.interval < 40 ||
+        incidents.interval > 36000 || incidents.intensity < 1 || incidents.intensity > 3 ||
+        incidents.scale < 1 || incidents.scale > 5)
+        return Fail(ErrorCode::InvalidArgument, "Проверьте параметры происшествий.");
     return {};
 }
 uint32_t deterministicRoll(uint32_t seed, int tick, int id) {
@@ -35,95 +42,118 @@ Result<Building> materialize(const Layout& layout) {
     return Building::build({layout.map, layout.width, layout.height, layout.floors,
                             Move(*cells), Move(*wells)}, false);
 }
-Result<Building> Building::build(Layout layout, bool signs) {
+namespace {
+Status validateLayoutDimensions(const Layout& layout) {
     if (layout.map < Map::Hospital || layout.map > Map::Evolution ||
         layout.width < 1 || layout.height < 1 || layout.floors < 1 ||
         layout.width > INT_MAX / layout.height / layout.floors ||
         layout.cells.GetSize() != layout.width * layout.height * layout.floors)
         return Fail(ErrorCode::InvalidTopology, "Некорректные размеры планировки.");
-    auto data = std::make_shared<Data>(Data{Move(layout), {}, {}, 0});
-    auto& l = data->layout;
-    auto& graph = data->graph;
-    Building b(data);
-    for (int i = 0; i < l.cells.GetSize(); ++i) {
-        auto& cell = l.cells[i];
+    return {};
+}
+
+Status resetCellTopology(Layout& layout) {
+    for (int i = 0; i < layout.cells.GetSize(); ++i) {
+        auto& cell = layout.cells[i];
         if (cell.tile < Tile::Floor || cell.tile > Tile::Flight ||
-            cell.arrow < -1 || cell.arrow > 3 ||
+            cell.sign < -1 || cell.sign > 4 || (cell.sign >= 0 && solid(cell.tile)) ||
             (cell.tile == Tile::Flight ? (cell.rise <= 0 || cell.rise >= Stairwell::risers) : cell.rise != 0))
             return Fail(ErrorCode::InvalidTopology, "Некорректная геометрия клетки.");
         cell.vertex = VertexId(-1);
         cell.passage = PassageId(-1);
     }
-    VertexId exit{-1};
-    for (int f = 0; f < l.floors; ++f)
-        for (int y = 0; y < l.height; ++y)
-            for (int x = 0; x < l.width; ++x) {
+    return {};
+}
+
+Result<VertexId> indexFloorCells(Layout& layout, const Building& building, GridGraph& graph, int& exitCount) {
+    VertexId groundExit{-1};
+    for (int f = 0; f < layout.floors; ++f)
+        for (int y = 0; y < layout.height; ++y)
+            for (int x = 0; x < layout.width; ++x) {
                 Point p{x, y, f};
-                Cell& cell = l.cells[b.index(p)];
+                Cell& cell = layout.cells[building.index(p)];
                 if (solid(cell.tile))
                     continue;
                 auto id = graph.AddVertex(p);
                 if (!id)
                     return std::unexpected(id.error());
                 cell.vertex = *id;
-                data->exits += cell.tile == Tile::Exit || cell.tile == Tile::Pad;
+                exitCount += cell.tile == Tile::Exit || cell.tile == Tile::Pad;
                 if (cell.tile == Tile::Exit)
-                    exit = *id;
+                    groundExit = *id;
                 for (auto q : {Point{x - 1, y, f}, Point{x, y - 1, f}}) {
-                    if (!b.inside(q) || !b.joinsOnFloor(p, q))
+                    if (!building.inside(q) || !building.joinsOnFloor(p, q))
                         continue;
-                    auto edge = graph.AddEdge(*id, b.cell(q).vertex, b.cost(p, q));
+                    auto edge = graph.AddEdge(*id, building.cell(q).vertex, building.cost(p, q));
                     if (!edge)
                         return std::unexpected(edge.error());
                 }
             }
-    for (int i = 0; i < l.wells.GetSize(); ++i) {
-        const auto& well = l.wells[i];
-        if ((well.direction != 1 && well.direction != -1) || l.floors < 2 ||
-            well.x < 1 || well.x >= l.width - 1 || well.y < 0 || well.y >= l.height ||
-            (well.direction < 0 ? well.y : l.height - 1 - well.y) < well.run + 1)
+    return groundExit;
+}
+
+Status connectStairFlight(Layout& layout, const Building& building, GridGraph& graph,
+                          DynamicArray<FloorId>& passages, const Stairwell& well, int lowerLevel) {
+    Point low = well.at(-1, 0, lowerLevel), high = well.at(1, 0, lowerLevel + 1);
+    const PassageId passage{passages.GetSize()};
+    auto attach = [&](Point p, Tile tile, int rise) {
+        auto& cell = layout.cells[layout.index(p)];
+        if (cell.tile != tile || cell.rise != rise || int(cell.passage) >= 0) return false;
+        cell.passage = passage;
+        return true;
+    };
+    if (!attach(low, Tile::Stair, 0) || !attach(high, Tile::Stair, 0))
+        return Fail(ErrorCode::InvalidTopology, "Некорректные пороги лестницы.");
+    for (int d = 1; d <= well.run; ++d)
+        if (!attach(well.at(-1, d, lowerLevel), Tile::Flight, 2 * d - 1) ||
+            !attach(well.at(1, d, lowerLevel), Tile::Flight, well.risers - (2 * d - 1)))
+            return Fail(ErrorCode::InvalidTopology, "Некорректная геометрия лестничного марша.");
+    for (int lane = -1; lane <= 1; ++lane)
+        if (!attach(well.at(lane, well.run + 1, lowerLevel), Tile::Flight, well.risers / 2))
+            return Fail(ErrorCode::InvalidTopology, "Некорректная поворотная площадка.");
+    if (auto added = passages.Append(low.floor); !added)
+        return added;
+    Point lip = well.at(1, 1, lowerLevel);
+    auto edge = graph.AddEdge(building.cell(lip).vertex, building.cell(high).vertex, building.cost(lip, high));
+    if (!edge) return std::unexpected(edge.error());
+    return {};
+}
+
+Status connectStairwells(Layout& layout, const Building& building, GridGraph& graph, DynamicArray<FloorId>& passages) {
+    for (int i = 0; i < layout.wells.GetSize(); ++i) {
+        const auto& well = layout.wells[i];
+        if ((well.direction != 1 && well.direction != -1) || layout.floors < 2 ||
+            well.x < 1 || well.x >= layout.width - 1 || well.y < 0 || well.y >= layout.height ||
+            (well.direction < 0 ? well.y : layout.height - 1 - well.y) < well.run + 1)
             return Fail(ErrorCode::InvalidTopology, "Шахта лестницы выходит за границы здания.");
-        for (int f = 1; f < l.floors; ++f) {
-            Point low = well.at(-1, 0, f - 1), high = well.at(1, 0, f);
-            const PassageId passage{data->passages.GetSize()};
-            auto attach = [&](Point p, Tile tile, int rise) {
-                auto& cell = l.cells[b.index(p)];
-                if (cell.tile != tile || cell.rise != rise || int(cell.passage) >= 0) return false;
-                cell.passage = passage;
-                return true;
-            };
-            if (!attach(low, Tile::Stair, 0) || !attach(high, Tile::Stair, 0))
-                return Fail(ErrorCode::InvalidTopology, "Некорректные пороги лестницы.");
-            for (int d = 1; d <= well.run; ++d)
-                if (!attach(well.at(-1, d, f - 1), Tile::Flight, 2 * d - 1) ||
-                    !attach(well.at(1, d, f - 1), Tile::Flight, well.risers - (2 * d - 1)))
-                    return Fail(ErrorCode::InvalidTopology, "Некорректная геометрия лестничного марша.");
-            for (int lane = -1; lane <= 1; ++lane)
-                if (!attach(well.at(lane, well.run + 1, f - 1), Tile::Flight, well.risers / 2))
-                    return Fail(ErrorCode::InvalidTopology, "Некорректная поворотная площадка.");
-            if (auto added = data->passages.Append(low.floor); !added)
-                return std::unexpected(added.error());
-            Point lip = well.at(1, 1, f - 1);
-            auto edge = graph.AddEdge(b.cell(lip).vertex, b.cell(high).vertex, b.cost(lip, high));
-            if (!edge) return std::unexpected(edge.error());
-        }
+        for (int floor = 0; floor + 1 < layout.floors; ++floor)
+            if (auto result = connectStairFlight(layout, building, graph, passages, well, floor); !result)
+                return result;
     }
-    for (int i = 0; i < l.cells.GetSize(); ++i) {
-        const auto& cell = l.cells[i];
+    return {};
+}
+
+Status validateStairConnections(const Building& building) {
+    for (int i = 0; i < building.cells().GetSize(); ++i) {
+        const auto& cell = building.cells()[i];
         if (stair(cell.tile) && int(cell.passage) < 0)
             return Fail(ErrorCode::InvalidTopology, "Лестничная клетка не относится к маршу.");
         if (cell.tile != Tile::Flight) continue;
         int degree = 0;
-        auto checked = graph.ForEachOutgoing(cell.vertex, [&](VertexId n, EdgeId) -> Status {
+        auto checked = building.graph().ForEachOutgoing(cell.vertex, [&](VertexId n, EdgeId) -> Status {
             ++degree;
-            if (b.cell(b.point(n)).passage != cell.passage)
+            if (building.cell(building.point(n)).passage != cell.passage)
                 return Fail(ErrorCode::InvalidTopology, "Лестничный марш соединён с чужим порогом.");
             return {};
         });
-        if (!checked) return std::unexpected(checked.error());
+        if (!checked) return checked;
         if (degree != 2)
             return Fail(ErrorCode::InvalidTopology, "Лестничный марш должен соединять два порога.");
     }
+    return {};
+}
+
+Status validateGroundExitReachability(const GridGraph& graph, VertexId exit) {
     if (!exit.Fits(graph.VertexCount()))
         return Fail(ErrorCode::InvalidTopology, "Нет наземного выхода.");
     auto reachable = BFS(graph, exit);
@@ -131,40 +161,183 @@ Result<Building> Building::build(Layout layout, bool signs) {
         return std::unexpected(reachable.error());
     if (reachable->order.GetCount() != graph.VertexCount())
         return Fail(ErrorCode::InvalidTopology, "Изолированное помещение.");
-    if (!signs)
-        return b;
-    // Обратный обход от выходов задаёт стрелки от дверей к путям эвакуации.
-    auto marks = PrepareBfs(graph.VertexCount());
-    if (!marks)
-        return std::unexpected(marks.error());
-    int count = 0;
-    for (int i = 0; i < l.cells.GetSize(); ++i) {
-        const Cell& c = l.cells[i];
-        if (c.tile == Tile::Exit || c.tile == Tile::Pad) {
-            marks->visited[c.vertex.Index()] = true;
-            marks->order[count++] = c.vertex;
-        }
-    }
-    if (auto status = TraverseBreadthFirst(graph, *marks, count); !status)
-        return std::unexpected(status.error());
-    for (int i = 0; i < count; ++i) {
-        VertexId v = marks->order[i];
-        if (b.tile(v) != Tile::Door && b.tile(v) != Tile::Stair)
-            continue;
-        while (true) {
-            Point p = b.point(v);
-            Cell& c = l.cells[b.index(p)];
-            if (c.arrow >= 0 || c.tile == Tile::Exit || c.tile == Tile::Pad || c.tile == Tile::Flight)
-                break;
-            v = marks->predecessor[v.Index()].vertex;
-            Point q = b.point(v);
-            for (int d = 0; d < 4; ++d)
-                if (p.x + dx[d] == q.x && p.y + dy[d] == q.y)
-                    c.arrow = d;
-        }
-    }
-    return b;
+    return {};
 }
+
+bool isSignedJunction(const Building& building, Point point) {
+    // Только узлы, где центральные галереи пересекают поперечные проходы.
+    const int center = building.height() / 2;
+    const bool across = point.x == building.width() / 4 || point.x == 3 * building.width() / 4;
+    return across && (point.y == center || point.y == center / 2 || point.y == center + center / 2);
+}
+
+Status addExitSigns(Layout& layout, const Building& building) {
+    auto tree = PrepareBfs(building.graph().VertexCount());
+    if (!tree) return std::unexpected(tree.error());
+    int seeds = 0;
+    for (int i = 0; i < layout.cells.GetSize(); ++i) {
+        auto& cell = layout.cells[i];
+        if (cell.tile == Tile::Exit) cell.sign = 4;
+        if (cell.tile == Tile::Pad) {
+            const Point at = building.point(cell.vertex);
+            if (at.x == layout.width / 2 && at.y == layout.height / 2) cell.sign = 4;
+        }
+        if (cell.tile != Tile::Exit) continue;
+        tree->visited[cell.vertex.Index()] = true;
+        tree->order[seeds++] = cell.vertex;
+    }
+    int count = seeds;
+    if (auto result = TraverseBreadthFirst(building.graph(), *tree, count); !result) return result;
+    for (int i = seeds; i < count; ++i) {
+        const VertexId vertex = tree->order[i];
+        const Point at = building.point(vertex);
+        auto& cell = layout.cells[layout.index(at)];
+        if (cell.sign >= 0 || cell.tile == Tile::Flight) continue;
+        if (cell.tile == Tile::Door && at.x > 0 && building.cell({at.x - 1, at.y, at.floor}).tile == Tile::Door)
+            continue; // Одна табличка на двустворчатый проём.
+        if (cell.tile != Tile::Door && cell.tile != Tile::Stair && !isSignedJunction(building, at)) continue;
+        const Point next = building.point(tree->predecessor[vertex.Index()].vertex);
+        cell.sign = directionTo(at, next);
+    }
+    return {};
+}
+} // namespace
+
+Result<Building> Building::build(Layout layout, bool generateSigns) {
+    if (auto result = validateLayoutDimensions(layout); !result) return std::unexpected(result.error());
+    if (auto result = resetCellTopology(layout); !result) return std::unexpected(result.error());
+
+    auto data = std::make_shared<Data>(Data{Move(layout), {}, {}, 0});
+    const Building building(data);
+    auto groundExit = indexFloorCells(data->layout, building, data->graph, data->exits);
+    if (!groundExit) return std::unexpected(groundExit.error());
+    if (auto result = connectStairwells(data->layout, building, data->graph, data->passages); !result)
+        return std::unexpected(result.error());
+    if (auto result = validateStairConnections(building); !result) return std::unexpected(result.error());
+    if (auto result = validateGroundExitReachability(data->graph, *groundExit); !result)
+        return std::unexpected(result.error());
+    if (generateSigns)
+        if (auto result = addExitSigns(data->layout, building); !result) return std::unexpected(result.error());
+    return building;
+}
+namespace {
+void placeTile(Layout& layout, int floor, int x, int y, Tile tile) {
+    layout.cells[layout.index({x, y, floor})].tile = tile;
+}
+
+void encloseFloor(Layout& layout, int floor) {
+    const Tile facade = layout.map == Map::Evolution ? Tile::Glass : Tile::Wall;
+    for (int x = 0; x < layout.width; ++x)
+        for (int y = 0; y < layout.height; ++y)
+            if (x == 0 || x == layout.width - 1 || y == 0 || y == layout.height - 1)
+                placeTile(layout, floor, x, y, facade);
+}
+
+void furnishRoom(const auto& place, Map map, GraphRandom& rng, int left, int right, int near, int far, bool lounge) {
+    if (lounge) {
+        for (int x = left + 3; x < left + 7; ++x)
+            place(x, near + 3, Tile::Sofa);
+        for (int x = right - 6; x < right - 3; ++x)
+            place(x, near + 5, Tile::Table);
+    } else {
+        const Tile furniture = map == Map::Hospital ? Tile::Bed : map == Map::Bunker ? Tile::Crate : Tile::Desk;
+        for (int depth = near + 3; depth <= far - 2; depth += map == Map::Bunker ? 3 : 4)
+            for (int x : {left + 3, right - 5}) {
+                const int start = x + int(rng.Next() >> 31);
+                place(start, depth, furniture);
+                place(start + 1, depth, furniture);
+            }
+    }
+    place(right - 2, near + 1, Tile::Plant);
+}
+
+void buildRoomRows(Layout& layout, int floor, int side, GraphRandom& rng) {
+    const int center = layout.height / 2, gallery = center / 2;
+    const int edgeDepth = center - (side > 0 ? 1 : 0);
+    const int roomCount = layout.map == Map::Hospital ? 6 : layout.map == Map::Bunker ? 5 : 4;
+    auto place = [&](int x, int depth, Tile tile) { placeTile(layout, floor, x, center + side * depth, tile); };
+    for (int row = 0; row < 2; ++row) {
+        const int near = row ? gallery + 2 : 3;
+        const int far = row ? edgeDepth : gallery - 2;
+        for (int room = 0; room < roomCount; ++room) {
+            const int left = room * (layout.width - 1) / roomCount;
+            const int right = (room + 1) * (layout.width - 1) / roomCount;
+            const int door = (left + right) / 2;
+            for (int x = left + 1; x < right; ++x) {
+                const Tile wall = x == door || x == door + 1 ? Tile::Door : Tile::Wall;
+                place(x, near, wall);
+                if (!row) place(x, far, wall);
+            }
+            if (left)
+                for (int depth = near; depth <= far && depth < edgeDepth; ++depth)
+                    place(left, depth, depth == (near + far) / 2 ? Tile::Door : Tile::Wall);
+            const bool lounge = (room + row + floor + (side > 0)) % 4 == 0;
+            furnishRoom(place, layout.map, rng, left, right, near, far, lounge);
+        }
+    }
+    // Поперечные проходы соединяют продольные галереи.
+    for (int x : {layout.width / 4, 3 * layout.width / 4})
+        for (int depth = 3; depth <= gallery - 2; ++depth)
+            for (int offset = -1; offset <= 1; ++offset)
+                place(x + offset, depth, Tile::Floor);
+}
+
+void buildLiftBank(Layout& layout, int floor) {
+    const int centerX = layout.width / 2, centerY = layout.height / 2;
+    for (int x = centerX - 3; x <= centerX + 3; ++x)
+        for (int y = centerY - 6; y <= centerY - 3; ++y)
+            placeTile(layout, floor, x, y, y == centerY - 3 && x % 2 == 0 ? Tile::Lift : Tile::Wall);
+}
+
+void buildStairwell(Layout& layout, int floor, const Stairwell& well) {
+    auto mark = [&](int lane, int depth, Tile tile, int rise = 0) {
+        auto& cell = layout.cells[layout.index(well.at(lane, depth, floor))];
+        cell.tile = tile;
+        cell.rise = rise;
+    };
+    for (int offset : {-4, 4})
+        placeTile(layout, floor, well.x + offset, well.y + 2 * well.direction, Tile::Door);
+    // Проём сохраняется на верхнем этаже: в нём виден марш снизу.
+    for (int depth = 1; depth <= well.run + 1; ++depth)
+        for (int lane = -2; lane <= 2; ++lane)
+            mark(lane, depth, Tile::Shaft);
+    for (int lane = -2; lane <= 2; ++lane)
+        mark(lane, 0, Tile::Floor);
+    if (floor > 0) mark(1, 0, Tile::Stair);
+    if (floor + 1 == layout.floors) return;
+
+    mark(-1, 0, Tile::Stair);
+    for (int depth = 1; depth <= well.run; ++depth) {
+        mark(-1, depth, Tile::Flight, 2 * depth - 1);
+        mark(1, depth, Tile::Flight, well.risers - (2 * depth - 1));
+    }
+    for (int lane = -1; lane <= 1; ++lane)
+        mark(lane, well.run + 1, Tile::Flight, well.risers / 2);
+}
+
+void placeExits(Layout& layout, int floor) {
+    const int center = layout.height / 2;
+    if (floor == 0 || (layout.map == Map::Bunker && floor == 2))
+        placeTile(layout, floor, 0, center, Tile::Exit);
+    if (floor == 0 && layout.map == Map::Hospital)
+        placeTile(layout, floor, layout.width - 1, center, Tile::Exit);
+    if (layout.map == Map::Evolution && floor == layout.floors - 1)
+        for (int x = layout.width / 2 - 2; x <= layout.width / 2 + 2; ++x)
+            for (int y = center - 1; y <= center + 1; ++y)
+                placeTile(layout, floor, x, y, Tile::Pad);
+}
+
+void generateFloor(Layout& layout, int floor, GraphRandom& rng) {
+    encloseFloor(layout, floor);
+    for (int side : {-1, 1})
+        buildRoomRows(layout, floor, side, rng);
+    if (layout.map == Map::Evolution) buildLiftBank(layout, floor);
+    for (int i = 0; i < layout.wells.GetSize(); ++i)
+        buildStairwell(layout, floor, layout.wells[i]);
+    placeExits(layout, floor);
+}
+} // namespace
+
 Result<Building> generate(Map map, uint32_t seed) {
     if (map < Map::Hospital || map > Map::Evolution)
         return Fail(ErrorCode::InvalidArgument, "Неизвестная карта.");
@@ -182,101 +355,8 @@ Result<Building> generate(Map map, uint32_t seed) {
         if (auto added = b.wells.Append(well); !added)
             return std::unexpected(added.error());
     GraphRandom rng(seed ^ 0xfbb932u);
-    for (int f = 0; f < b.floors; ++f) {
-        auto put = [&](int x, int y, Tile t) { b.cells[b.index({x, y, f})].tile = t; };
-        int w = b.width, h = b.height, mid = h / 2;
-        for (int x = 0; x < w; ++x)
-            for (int y = 0; y < h; ++y) {
-                if (x == 0 || x == w - 1 || y == 0 || y == h - 1)
-                    put(x, y, map == Map::Evolution ? Tile::Glass : Tile::Wall);
-            }
-        // Три продольные галереи и два сквозных поперечных прохода.
-        // Внешний ряд комнат имеет выход в галерею, внутренний — сразу в две.
-        const int bays = map == Map::Hospital ? 6 : map == Map::Bunker ? 5 : 4;
-        for (int side : {-1, 1}) {
-            for (int row = 0; row < 2; ++row) {
-                int near = row ? gallery + 2 : 3, far = row ? mid - (side > 0 ? 1 : 0) : gallery - 2;
-                for (int j = 0; j < bays; ++j) {
-                    int left = j * (w - 1) / bays, right = (j + 1) * (w - 1) / bays;
-                    int door = (left + right) / 2;
-                    auto place = [&](int x, int depth, Tile tile) { put(x, mid + side * depth, tile); };
-                    for (int x = left + 1; x < right; ++x) {
-                        Tile t = x == door || x == door + 1 ? Tile::Door : Tile::Wall;
-                        place(x, near, t);
-                        if (!row)
-                            place(x, far, t);
-                    }
-                    if (left)
-                        for (int d = near; d <= far && d < mid - (side > 0 ? 1 : 0); ++d)
-                            place(left, d, d == (near + far) / 2 ? Tile::Door : Tile::Wall);
-                    bool lounge = (j + row + f + (side > 0)) % 4 == 0;
-                    Tile item = map == Map::Hospital ? Tile::Bed
-                                : map == Map::Bunker ? Tile::Crate
-                                                     : Tile::Desk;
-                    if (lounge) {
-                        for (int x = left + 3; x < left + 7; ++x)
-                            place(x, near + 3, Tile::Sofa);
-                        for (int x = right - 6; x < right - 3; ++x)
-                            place(x, near + 5, Tile::Table);
-                    } else {
-                        for (int d = near + 3; d <= far - 2; d += map == Map::Bunker ? 3 : 4)
-                            for (int x : {left + 3, right - 5}) {
-                                int start = x + int(rng.Next() >> 31);
-                                place(start, d, item);
-                                place(start + 1, d, item);
-                            }
-                    }
-                    place(right - 2, near + 1, Tile::Plant);
-                }
-            }
-            for (int x : {w / 4, 3 * w / 4})
-                for (int d = 3; d <= gallery - 2; ++d)
-                    for (int offset = -1; offset <= 1; ++offset)
-                        put(x + offset, mid + side * d, Tile::Floor);
-        }
-        if (map == Map::Evolution) {
-            for (int x = w / 2 - 3; x <= w / 2 + 3; ++x)
-                for (int y = mid - 6; y <= mid - 3; ++y)
-                    put(x, y, y == mid - 3 && x % 2 == 0 ? Tile::Lift : Tile::Wall);
-        }
-        for (int i = 0; i < b.wells.GetSize(); ++i) {
-            const auto& well = b.wells[i];
-            auto mark = [&](int lane, int depth, Tile tile, int rise = 0) {
-                auto& c = b.cells[b.index(well.at(lane, depth, f))];
-                c.tile = tile;
-                c.rise = rise;
-            };
-            // Дверь соседней комнаты выводит на коридор в обход шахты.
-            for (int offset : {-4, 4})
-                put(well.x + offset, well.y + 2 * well.direction, Tile::Door);
-            // Проём сохраняется на верхнем этаже: в нём виден марш снизу.
-            for (int d = 1; d <= well.run + 1; ++d)
-                for (int lane = -2; lane <= 2; ++lane)
-                    mark(lane, d, Tile::Shaft);
-            for (int lane = -2; lane <= 2; ++lane)
-                mark(lane, 0, Tile::Floor);
-            if (f > 0)
-                mark(1, 0, Tile::Stair);
-            if (f + 1 == b.floors)
-                continue;
-            mark(-1, 0, Tile::Stair);
-            for (int d = 1; d <= well.run; ++d) {
-                mark(-1, d, Tile::Flight, 2 * d - 1);
-                mark(1, d, Tile::Flight, well.risers - (2 * d - 1));
-            }
-            for (int lane = -1; lane <= 1; ++lane)
-                mark(lane, well.run + 1, Tile::Flight, well.risers / 2);
-        }
-
-        if (!f || (map == Map::Bunker && f == 2))
-            put(0, mid, Tile::Exit);
-        if (!f && map == Map::Hospital)
-            put(w - 1, mid, Tile::Exit);
-        if (map == Map::Evolution && f == b.floors - 1)
-            for (int x = w / 2 - 2; x <= w / 2 + 2; ++x)
-                for (int y = mid - 1; y <= mid + 1; ++y)
-                    put(x, y, Tile::Pad);
-    }
+    for (int floor = 0; floor < b.floors; ++floor)
+        generateFloor(b, floor, rng);
     return Building::build(Move(b), true);
 }
 } // namespace evac

@@ -82,6 +82,21 @@ Status sweep(std::ostream& summary) {
     }
     return {};
 }
+Status pairedStress(const Building& building, Config c) {
+    std::cout << csvHeader();
+    c.profileSearch = true;
+    for (auto seed : {1u, 2u, 3u}) {
+        c.seed = seed;
+        auto scenario = Scenario::create(building, c);
+        if (!scenario) return std::unexpected(scenario.error());
+        for (auto strategy : {reactive, frontier}) {
+            auto result = runExperiment(*scenario, strategy);
+            if (!result) return std::unexpected(result.error());
+            std::cout << result->csv;
+        }
+    }
+    return {};
+}
 Status stress() {
     // Плоская сетка с несколькими выходами, чтобы измерять ядро при большой заселённости.
     Layout layout;
@@ -94,26 +109,26 @@ Status stress() {
             layout.cells[layout.index({x, y, 0})].tile = Tile::Exit;
     auto b = materialize(layout);
     if (!b) return std::unexpected(b.error());
-    std::cout << csvHeader();
     Config c;
     c.map = layout.map;
     c.people = 5000;
     c.limit = 40;
     c.alarmTick = 0;
     c.hazards = false;
-    c.profileSearch = true;
-    for (auto seed : {1u, 2u, 3u}) {
-        c.seed = seed;
-        auto scenario = Scenario::create(*b, c);
-        if (!scenario) return std::unexpected(scenario.error());
-        for (auto strategy : {reactive, frontier}) {
-            auto result = runExperiment(*scenario, strategy);
-            if (!result) return std::unexpected(result.error());
-            std::cout << result->csv;
-        }
-    }
-    return {};
+    return pairedStress(*b, c);
 }
+
+Status towerStress() {
+    auto building = generate(Map::Evolution, 42);
+    if (!building) return std::unexpected(building.error());
+    Config c;
+    c.people = 3000;
+    c.limit = 240;
+    c.alarmTick = 0;
+    c.incidents = {100, 160, 3, 4};
+    return pairedStress(*building, c);
+}
+
 Status searchBenchmark() {
     for (auto size : {500, 2000, 10000}) {
         DirectedGraph<int, int> graph;
@@ -150,13 +165,13 @@ Status searchBenchmark() {
 } // namespace
 int main(int argc, char** argv) {
     if (argc != 2) {
-        std::cerr << "evac_series <summary.csv> | --stress | --search\n";
+        std::cerr << "evac_series <summary.csv> | --stress | --tower-stress | --search\n";
         return 2;
     }
     const std::string_view mode(argv[1]);
-    if (mode == "--stress" || mode == "--search") {
+    if (mode == "--stress" || mode == "--tower-stress" || mode == "--search") {
         if (mode == "--search") std::cout << "vertices,edges,bfs_ms,heap_ms,dense_ms\n";
-        auto status = mode == "--stress" ? stress() : searchBenchmark();
+        auto status = mode == "--stress" ? stress() : mode == "--tower-stress" ? towerStress() : searchBenchmark();
         if (!status) {
             std::cerr << status.error().message << '\n';
             return 1;

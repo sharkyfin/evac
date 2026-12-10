@@ -8,7 +8,7 @@ std::string csvHeader() {
            "events,V,E,limit_s,tick,evacuated,complete,total_evac_time_if_complete,mean_time_evacuated,wait_"
            "ticks,conflicts,push_attempts,pushes,replans,bfs,dijkstra,settled,walk_cost_m,cpu_time_ms,alarm_"
            "tick,capacity,employee_percent,visitor_percent,speed_percent,max_claims,mean_claims,model_"
-           "version,actual_alarm_tick,event_script,remaining,bfs_visited,search_cpu_ms\n";
+           "version,actual_alarm_tick,event_script,remaining,bfs_visited,search_cpu_ms,simulation_mode,incident_probability,incident_interval,incident_intensity,incident_scale\n";
 }
 static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
     const auto& c = s.settings();
@@ -29,7 +29,7 @@ static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
     o << ',' << m.totalWait << ',' << n.conflicts << ',' << n.attempts << ',' << n.pushes << ',' << n.replans
       << ',' << n.bfs << ',' << n.dijkstra << ',' << n.settled << ',' << m.distance << ',' << ms << ','
       << c.alarmTick << ',' << c.capacity << ',' << c.employees << ',' << c.visitors << ',' << c.speedPercent
-      << ',' << n.peakClaims << ',' << (n.claimedCells ? double(n.claims) / n.claimedCells : 0.) << ",4,";
+      << ',' << n.peakClaims << ',' << (n.claimedCells ? double(n.claims) / n.claimedCells : 0.) << ",5,";
     if (s.state().alarm)
         o << s.state().alarmAt;
     o << ',';
@@ -38,11 +38,13 @@ static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
         if (i)
             o << '|';
         o << e.tick << ':' << int(e.type) << ':' << e.target.Index();
-        if (e.type == EventType::Spread && e.waves != 1) o << ':' << int(e.waves);
+        if (e.waves != 3 || e.strength != 2 || e.duration != 120)
+            o << ':' << int(e.waves) << ':' << int(e.strength) << ':' << e.duration;
     }
     o << ',' << m.active << ',' << n.expanded << ',';
     if (c.profileSearch) o << n.searchMs;
-    o << '\n';
+    o << ",realistic," << c.incidents.probability << ',' << c.incidents.interval << ','
+      << c.incidents.intensity << ',' << c.incidents.scale << '\n';
     return o.str();
 }
 std::string csvRow(const Simulation& s, double ms) {

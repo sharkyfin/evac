@@ -5,11 +5,13 @@
 namespace evac {
 enum class AgentId : int;
 struct Condition {
-    bool fire{}, smoke{}, closed{}, listed{};
+    uint8_t smoke : 2 = 0;
+    bool fire : 1 = false, closed : 1 = false, obstacle : 1 = false, signOff : 1 = false, listed : 1 = false;
+    int restrictedUntil{}, smokeUntil{};
     std::optional<AgentId> occupant;
 };
 using Conditions = DynamicArray<Condition>;
-inline bool impassable(const Condition& c) { return c.closed || c.fire; }
+inline bool impassable(const Condition& c) { return c.closed || c.fire || c.obstacle || c.restrictedUntil != 0; }
 struct PassageState {
     // Знак задаёт направление, модуль — число участников с учётом входных резервов.
     int flow{}, drainUntil{};
@@ -18,10 +20,12 @@ struct WorldState {
     Conditions cells;
     DynamicArray<PassageState> passages;
     DynamicArray<VertexId> affected;
+    DynamicArray<bool> darkFloors;
 
     [[nodiscard]] Status initialize(const Building& b) {
         if (auto s = cells.Resize(b.graph().VertexCount()); !s) return s;
-        return passages.Resize(b.passageCount());
+        if (auto s = passages.Resize(b.passageCount()); !s) return s;
+        return darkFloors.Resize(b.floors());
     }
     [[nodiscard]] Status touch(VertexId v) {
         if (!v.Fits(cells.GetSize())) return Fail(ErrorCode::OutOfRange, "Неизвестная клетка.");

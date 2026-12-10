@@ -1,4 +1,5 @@
 #include "perception.hpp"
+#include <algorithm>
 #include <cmath>
 
 namespace evac {
@@ -7,48 +8,58 @@ struct Vision {
     int heading, radius;
     double cone;
 };
-bool canSee(const Building& b, const Conditions& world, Point a, Point z, const Vision& vision) {
-    if (a.floor != z.floor || !b.inside(a) || !b.inside(z))
-        return false;
-    if (std::abs(b.climb(a, z)) > 2)
-        return false;
-    int x = z.x - a.x, y = z.y - a.y, ax = std::abs(x), ay = std::abs(y);
-    if (ax > 2 * vision.radius || ay > 2 * vision.radius) return false;
-    const double length = std::sqrt(x * x + y * y);
-    if (length == 0) return true;
-    if (length * .6 > vision.radius ||
-        x * dx[vision.heading] + y * dy[vision.heading] + 1e-8 < length * vision.cone)
-        return false;
-    auto opaque = [&](Point p) {
-        auto c = b.cell(p);
-        return solid(c.tile) || world[c.vertex.Index()].closed;
+bool clearSightLine(const Building& building, const Conditions& world, Point from, Point to) {
+    const int deltaX = to.x - from.x, deltaY = to.y - from.y;
+    const int width = std::abs(deltaX), height = std::abs(deltaY);
+    const int stride = building.width();
+    const auto* floor = &building.cells()[building.index({0, 0, from.floor})];
+    auto opaque = [&](int x, int y) {
+        const auto& cell = floor[y * stride + x];
+        if (solid(cell.tile)) return true;
+        const auto& condition = world[cell.vertex.Index()];
+        return condition.closed || condition.obstacle || condition.smoke >= 3;
     };
-    int sx = (x > 0) - (x < 0), sy = (y > 0) - (y < 0), ix = 0, iy = 0;
-    while (ix < ax || iy < ay) {
-        int cross = (1 + 2 * ix) * ay - (1 + 2 * iy) * ax;
+    int stepX = (deltaX > 0) - (deltaX < 0), stepY = (deltaY > 0) - (deltaY < 0), stepsX = 0, stepsY = 0;
+    while (stepsX < width || stepsY < height) {
+        int cross = (1 + 2 * stepsX) * height - (1 + 2 * stepsY) * width;
         // На точном углу луч касается обеих боковых клеток. Даже одна стена заслоняет цель.
-        if (cross == 0 && (opaque({a.x + sx, a.y, a.floor}) || opaque({a.x, a.y + sy, a.floor})))
+        if (cross == 0 && (opaque(from.x + stepX, from.y) || opaque(from.x, from.y + stepY)))
             return false;
         if (cross <= 0) {
-            a.x += sx;
-            ++ix;
+            from.x += stepX;
+            ++stepsX;
         }
         if (cross >= 0) {
-            a.y += sy;
-            ++iy;
+            from.y += stepY;
+            ++stepsY;
         }
-        if (a.x == z.x && a.y == z.y)
+        if (from.x == to.x && from.y == to.y)
             return true; // Саму поверхность препятствия видно.
-        if (opaque(a))
+        if (opaque(from.x, from.y))
             return false;
     }
     return true;
+}
+
+// Для кандидатов с одного этажа. Границы окна проверяются до обхода.
+bool visibleOnFloor(const Building& building, const Conditions& world, Point from, Point to, const Vision& vision) {
+    const int x = to.x - from.x, y = to.y - from.y;
+    if (std::abs(x) > 2 * vision.radius || std::abs(y) > 2 * vision.radius) return false;
+    const int squared = x * x + y * y;
+    if (squared == 0) return true;
+    if (squared * 36 > vision.radius * vision.radius * 100) return false;
+    const int projection = x * dx[vision.heading] + y * dy[vision.heading];
+    if (vision.cone >= 0. && projection < 0) return false;
+    if (projection + 1e-8 < std::sqrt(squared) * vision.cone) return false;
+    if (std::abs(building.climb(from, to)) > 2) return false;
+    return clearSightLine(building, world, from, to);
 }
 } // namespace
 
 bool visible(const Building& b, const Conditions& world, Point a, Point z, int heading, int radius, int fov) {
     if (heading < 0 || heading > 3 || radius < 0 || radius > 12 || fov < 0 || fov > 360) return false;
-    return canSee(b, world, a, z, {heading, radius, std::cos(fov * .00872664626)});
+    if (a.floor != z.floor || !b.inside(a) || !b.inside(z)) return false;
+    return visibleOnFloor(b, world, a, z, {heading, radius, std::cos(fov * .00872664626)});
 }
 Status initializeKnowledge(const Building& b, Agent& a, uint32_t seed) {
     auto& k = a.knowledge;
@@ -78,9 +89,7 @@ Status initializeKnowledge(const Building& b, Agent& a, uint32_t seed) {
         if (!scanned) return scanned;
         if (!next) break;
         if (!step) {
-            const Point from = b.point(cursor), to = b.point(*next);
-            for (int d = 0; d < 4; ++d)
-                if (to.x - from.x == dx[d] && to.y - from.y == dy[d]) k.entryRouteHeading = d;
+            k.entryRouteHeading = directionTo(b.point(cursor), b.point(*next));
         }
         if (auto s = k.learnCell(*next); !s) return s;
         if (auto s = k.learn(edge); !s) return s;
@@ -88,67 +97,96 @@ Status initializeKnowledge(const Building& b, Agent& a, uint32_t seed) {
     }
     return {};
 }
+namespace {
+Status recordVisibleCells(const Building& b, const Conditions& world, const DynamicArray<Agent>& people,
+                          Agent& agent, Point center, int extent, int tick, const auto& withinView) {
+    auto& knowledge = agent.knowledge;
+    const int xMin = std::max(0, center.x - extent), xMax = center.x + std::min(extent, b.width() - 1 - center.x);
+    const int yMin = std::max(0, center.y - extent), yMax = center.y + std::min(extent, b.height() - 1 - center.y);
+    for (int y = yMin; y <= yMax; ++y)
+        for (int x = xMin; x <= xMax; ++x) {
+            const Point p{x, y, center.floor};
+            const auto& tile = b.cell(p);
+            if (solid(tile.tile) || !withinView(p)) continue;
+            const VertexId vertex = tile.vertex;
+            const auto& cell = world[vertex.Index()];
+            if (auto s = knowledge.learnCell(vertex, impassable(cell), tick); !s) return s;
+            const int sign = tile.sign;
+            if (sign >= 0 && sign <= 3)
+                if (auto result = knowledge.readSign(vertex, cell.signOff || cell.smoke >= 2 ? -1 : sign); !result)
+                    return result;
+            if (auto s = knowledge.visible.Append(vertex); !s)
+                return s;
+
+            if (cell.occupant && cell.occupant != agent.id && people[int(*cell.occupant)].moving())
+                knowledge.crowdHeading = people[int(*cell.occupant)].motion.heading;
+        }
+    return {};
+}
+
+Status observeStairNeighbors(const Building& building, const Conditions& world, Agent& agent, int tick) {
+    const VertexId at = agent.motion.at;
+    if (!stair(building.tile(at))) return {};
+    return building.graph().ForEachOutgoing(at, [&](VertexId neighbor, EdgeId) -> Status {
+        if (stair(building.tile(neighbor)))
+            return agent.knowledge.learnCell(neighbor, impassable(world[neighbor.Index()]), tick);
+        return {};
+    });
+}
+
+uint8_t inspectDirections(const Building& b, const Agent& agent, VertexId vertex, int tick, const auto& withinView) {
+    if (vertex == agent.motion.at && b.tile(vertex) == Tile::Flight) return 15;
+
+    uint8_t inspected = 0;
+    const Point at = b.point(vertex);
+    for (int direction = 0; direction < 4; ++direction) {
+        const Point neighbor{at.x + dx[direction], at.y + dy[direction], at.floor};
+        if (!b.inside(neighbor) ||
+            (vertex == agent.motion.at && direction == agent.motion.heading && !b.joinsOnFloor(at, neighbor)) ||
+            (solid(b.cell(neighbor).tile) ? withinView(neighbor) : agent.knowledge.observedAt(b.cell(neighbor).vertex) == tick))
+            inspected |= uint8_t(1u << direction);
+    }
+    return inspected;
+}
+
+Status learnVisibleEdges(const Building& b, const Conditions& world, Agent& agent, VertexId vertex, int tick) {
+    auto& knowledge = agent.knowledge;
+    return b.graph().ForEachOutgoing(vertex, [&](VertexId neighbor, EdgeId edge) -> Status {
+        // Поручень позволяет обнаружить следующий участок марша рядом с собой.
+        if (vertex == agent.motion.at && stair(b.tile(vertex)) && stair(b.tile(neighbor)))
+            if (auto result = knowledge.learnCell(neighbor, impassable(world[neighbor.Index()]), tick); !result)
+                return result;
+        if (knowledge.observedAt(neighbor) == tick) return knowledge.learn(edge);
+        return {};
+    });
+}
+} // namespace
+
 Status observe(const Building& b, const Conditions& world, const DynamicArray<Agent>& people, Agent& a,
-               int tick, const Config& cfg) {
+               int tick, const Config& cfg, bool dark) {
     auto& k = a.knowledge;
     auto center = b.point(a.motion.at);
     int base = a.traits.radius ? a.traits.radius : cfg.vision;
-    int radius = world[a.motion.at.Index()].smoke ? (base + 1) / 2 : base;
+    const int smoke = world[a.motion.at.Index()].smoke;
+    int radius = smoke ? std::max(1, (base + 1) / (smoke + 1)) : base;
+    if (dark) radius = std::max(1, (radius + 2) / 3);
     int extent = (radius * 10 + 5) / 6;
     k.visible.Reset();
     k.lastObservationTick = tick;
     k.crowdHeading = -1;
     const int fov = a.traits.angle ? a.traits.angle : cfg.fov;
     const Vision vision{a.motion.heading, radius, std::cos(fov * .00872664626)};
-    auto withinView = [&](Point p) { return canSee(b, world, center, p, vision); };
-    for (int y = center.y - extent; y <= center.y + extent; ++y)
-        for (int x = center.x - extent; x <= center.x + extent; ++x) {
-            Point p{x, y, center.floor};
-            if (!b.inside(p) || solid(b.cell(p).tile) || !withinView(p))
-                continue;
-            auto v = b.cell(p).vertex;
-            auto c = world[v.Index()];
-            if (auto s = k.learnCell(v, impassable(c), tick); !s) return s;
-            if (auto s = k.visible.Append(v); !s)
-                return s;
+    auto withinView = [&](Point p) { return visibleOnFloor(b, world, center, p, vision); };
+    if (auto result = recordVisibleCells(b, world, people, a, center, extent, tick, withinView); !result)
+        return result;
+    if (k.knowsPlan()) return observeStairNeighbors(b, world, a, tick);
 
-            if (c.occupant && c.occupant != a.id && people[int(*c.occupant)].moving())
-                k.crowdHeading = people[int(*c.occupant)].motion.heading;
-        }
-    if (k.knowsPlan()) {
-        // Сотрудник уже знает все связи. Вне поля зрения меняются сведения
-        // только о соседнем участке марша, который можно проверить на месте.
-        if (!stair(b.tile(a.motion.at))) return {};
-        return b.graph().ForEachOutgoing(a.motion.at, [&](VertexId n, EdgeId) -> Status {
-            if (stair(b.tile(n))) return k.learnCell(n, impassable(world[n.Index()]), tick);
-            return {};
-        });
-    }
     for (int i = 0; i < k.visible.GetSize(); ++i) {
-        VertexId v = k.visible[i];
-        if (impassable(world[v.Index()]) && v != a.motion.at) continue;
-        uint8_t inspected = 0;
-        const Point p = b.point(v);
-        for (int d = 0; d < 4; ++d) {
-            Point q{p.x + dx[d], p.y + dy[d], p.floor};
-            if (!b.inside(q) || (v == a.motion.at && d == a.motion.heading && !b.joinsOnFloor(p, q)) ||
-                (solid(b.cell(q).tile) ? withinView(q) : k.observedAt(b.cell(q).vertex) == tick))
-                inspected |= uint8_t(1u << d);
-        }
-        if (v == a.motion.at && b.tile(v) == Tile::Flight)
-            inspected = 15;
-        if (auto s = k.inspect(v, inspected); !s) return s;
-        auto linked = b.graph().ForEachOutgoing(v, [&](VertexId n, EdgeId e) -> Status {
-            // Поручень позволяет обнаружить следующий участок марша рядом с собой.
-            bool landing = v == a.motion.at && stair(b.tile(v)) && stair(b.tile(n));
-            if (landing) {
-                if (auto s = k.learnCell(n, impassable(world[n.Index()]), tick); !s) return s;
-            }
-            if (k.observedAt(n) == tick) return k.learn(e);
-            return {};
-        });
-        if (!linked)
-            return linked;
+        const VertexId vertex = k.visible[i];
+        if (impassable(world[vertex.Index()]) && vertex != a.motion.at) continue;
+        if (auto result = k.inspect(vertex, inspectDirections(b, a, vertex, tick, withinView)); !result)
+            return result;
+        if (auto result = learnVisibleEdges(b, world, a, vertex, tick); !result) return result;
     }
     return {};
 }

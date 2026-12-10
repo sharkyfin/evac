@@ -4,7 +4,6 @@ namespace evac {
 namespace {
 void describe(Memory& memory, const Cell& cell) {
     memory.known = true;
-    memory.arrow = cell.arrow;
     memory.landing = cell.tile == Tile::Stair;
     memory.exit = cell.tile == Tile::Exit || cell.tile == Tile::Pad;
     memory.pad = cell.tile == Tile::Pad;
@@ -81,6 +80,14 @@ Status Knowledge::learnCell(VertexId v, std::optional<bool> blocked, int tick) {
 }
 Status Knowledge::block(VertexId v, int tick) {
     return learnCell(v, true, tick);
+}
+Status Knowledge::readSign(VertexId vertex, int direction) {
+    if (!knows(vertex) || direction < -1 || direction > 3)
+        return Fail(ErrorCode::InvalidArgument, "Некорректное наблюдение указателя.");
+    auto entry = edit(vertex);
+    if (!entry) return std::unexpected(entry.error());
+    (**entry).signDirection = direction;
+    return {};
 }
 Status Knowledge::visit(VertexId v, int tick) {
     if (tick < 0 || tick >= Memory::never) return Fail(ErrorCode::OutOfRange, "Недопустимый такт посещения.");

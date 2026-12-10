@@ -43,14 +43,35 @@
         <details id="research" class="glass">
           <summary>Инструменты</summary>
           <div class="drawer glass tools">
-            <button id="stairs">Лестницы</button>
-            <button id="fit">Всё здание</button>
-            <button id="graph" aria-pressed="false">Граф</button>
-            <button id="sight" aria-pressed="false">Обзор</button>
-            <button id="path" aria-pressed="false">Маршрут</button>
-            <button id="heat" aria-pressed="false">Заторы</button>
-            <button id="eventButton">Событие</button>
-            <button id="csv">Скачать CSV</button>
+            <h2>Сценарий</h2>
+            <div class="tool-group">
+              <button id="eventButton">Назначить событие</button>
+              <button id="eventLog">Журнал событий</button>
+              <button id="singleStep">Шаг · 0,1 с</button>
+              <button id="csv">Скачать CSV</button>
+            </div>
+            <h2>Агент и граф</h2>
+            <div class="tool-group">
+              <button id="sight" aria-pressed="false">Поле зрения</button>
+              <button id="memory" aria-pressed="false">Память</button>
+              <button id="path" aria-pressed="false">Маршрут</button>
+              <button id="history" aria-pressed="false">След</button>
+              <button id="search" aria-pressed="false">BFS / Дейкстра</button>
+              <button id="graph" aria-pressed="false">Граф здания</button>
+            </div>
+            <h2>Нагрузка этажа</h2>
+            <div class="tool-group">
+              <button id="density" aria-pressed="false">Плотность</button>
+              <button id="heat" aria-pressed="false">Конфликты</button>
+              <button id="visits" aria-pressed="false">Посещения</button>
+              <button id="exitFlow" aria-pressed="false">Выходы</button>
+            </div>
+            <p id="layerLegend" hidden></p>
+            <output id="exitReport" hidden></output>
+            <div class="tool-group tool-camera">
+              <button id="stairs">Лестницы</button>
+              <button id="fit">Всё здание</button>
+            </div>
           </div>
         </details>
         <details id="stats" class="glass">
@@ -86,8 +107,15 @@
         <div class="paneltitle">
           Параметры прогона <button type="button" class="close" aria-label="Закрыть">×</button>
         </div>
+        <label class="mode-field">Режим симуляции
+          <select id="simulationMode"><option value="0">Реалистичный</option></select>
+        </label>
         <div class="fields"></div>
-        <label><input id="hazards" type="checkbox" checked /> События сценария</label>
+        <label><input id="hazards" type="checkbox" checked /> Случайные происшествия</label>
+        <details class="incident-settings">
+          <summary>Параметры происшествий</summary>
+          <div class="fields" id="incidentFields"></div>
+        </details>
         <p class="formerror"></p>
         <button class="primary" type="submit">Применить и сбросить</button>
       </form>
@@ -105,11 +133,35 @@
             <option value="2">Открыть дверь</option>
             <option value="3">Закрыть выход</option>
             <option value="4">Открыть выход</option>
+            <option value="10">Отключить свет на этаже</option>
+            <option value="11">Включить свет на этаже</option>
+            <option value="12">Перекрыть клетку лестницы</option>
+            <option value="13">Открыть клетку лестницы</option>
+            <option value="14">Поставить препятствие</option>
+            <option value="15">Убрать препятствие</option>
+            <option value="16">Закрыть зону на время</option>
+            <option value="17">Открыть зону</option>
+            <option value="18">Выключить указатель</option>
+            <option value="19">Включить указатель</option>
+            <option value="20">Рассеять дым</option>
+            <option value="21">Потушить очаг</option>
           </select></label
         ><label>Клетка<select id="target"></select></label>
+        <canvas id="eventMap" aria-label="План для выбора клетки"></canvas>
+        <div class="fields incident-fields">
+          <label>Интенсивность дыма <input id="eventIntensity" type="number" min="1" max="3" value="2" required /></label>
+          <label>Масштаб, клеток / волн <input id="eventScale" type="number" min="1" max="5" value="3" required /></label>
+          <label>Длительность, с <input id="eventDuration" type="number" min="1" max="3600" value="12" required /></label>
+          <label>Задержка, с <input id="eventDelay" type="number" min="0" max="3600" value="0" required /></label>
+        </div>
         <p id="eventError" role="alert"></p>
-        <button class="primary">Назначить на следующий такт</button>
+        <button class="primary">Добавить в расписание</button>
       </form>
+    </dialog>
+    <dialog id="logDialog">
+      <div class="paneltitle">Расписание прогона <button id="closeLog" aria-label="Закрыть">×</button></div>
+      <p class="log-caption">До 100 выполненных и 50 ближайших событий. Полное расписание доступно в CSV.</p>
+      <ol id="logList"></ol>
     </dialog>
     <section id="inspector" hidden>
       <div class="paneltitle">Инспектор <button id="dismiss" aria-label="Закрыть инспектор">×</button></div>

@@ -9,7 +9,7 @@ enum class Observation { Never, Current, Stale };
 struct Memory {
     static constexpr uint16_t never = UINT16_MAX; // Максимум 36 000 тактов на прогон.
     uint16_t observed{never}, visited{never}, avoidUntil{};
-    int8_t arrow : 3 = -1;
+    int8_t signDirection : 3 = -1;
     bool landing : 1 = false;
     uint8_t inspected : 4 = 0;
     bool known : 1 = false, forbidden : 1 = false, exit : 1 = false, flight : 1 = false, pad : 1 = false;
@@ -75,6 +75,7 @@ public:
     [[nodiscard]] Status learn(EdgeId);
     [[nodiscard]] Status learnCell(VertexId, std::optional<bool> blocked = {}, int tick = 0);
     [[nodiscard]] Status block(VertexId, int tick);
+    [[nodiscard]] Status readSign(VertexId, int direction);
     [[nodiscard]] Status visit(VertexId, int tick);
     [[nodiscard]] Status avoid(VertexId, int until);
     [[nodiscard]] Status inspect(VertexId, uint8_t directions);

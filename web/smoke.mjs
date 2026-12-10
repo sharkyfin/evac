@@ -96,6 +96,20 @@ try {
   await buttons.nth(1).click();
   assert.equal(await get('time').textContent(), time);
   await snap('comparison');
+  if (!(await get('research').evaluate((panel) => panel.open)))
+    await get('research').locator('summary').click();
+  await get('density').click();
+  await get('heat').click();
+  await get('visits').click();
+  await get('exitFlow').click();
+  await get('search').click();
+  assert.match(await get('layerLegend').textContent(), /Плотность|плотность/u);
+  await snap('layers');
+  await get('singleStep').click();
+  await get('eventLog').click();
+  assert.ok(await get('logDialog').isVisible());
+  assert.match(await get('logList').textContent(), /Тревога/u);
+  await get('closeLog').click();
   const download = page.waitForEvent('download');
   await get('csv').click();
   const csv = await readFile(await (await download).path(), 'utf8');
@@ -115,17 +129,30 @@ try {
     };
     try {
       for (const session of [a, b]) {
-        check(session.reset(1, 2, 10, 7, 30, 30, 40, 4, 120, true, 200, 8, 100));
+        check(session.reset(1, 2, 10, 7, 30, 30, 40, 4, 120, true, 200, 8, 100, 0, 65, 240, 2, 3));
         check(session.step(25));
         if (check(session.snapshot(0)).tick !== 0) throw Error('На паузе изменилось время.');
         check(session.play(true));
         check(session.event(0, 0));
       }
+      const geometry = check(a.geometry());
+      if (!geometry.signs.length || 'arrows' in geometry) throw Error('Ожидались физические указатели.');
+      check(a.watch(0, 0));
+      check(a.layers(0, 0));
+      const target = check(a.eventTargets(10, 0))[0][0];
+      for (const session of [a, b]) {
+        check(session.incident(10, target, 2, 3, 120, 10));
+        check(session.incident(11, target, 2, 3, 120, 80));
+      }
       const original = check(a.snapshot(0));
       if (!(original.people instanceof Float64Array) || original.people.length !== 10 * original.peopleStride)
         throw Error('Неверный формат снимка.');
       const saved = Array.from(original.people);
-      check(a.step(100));
+      check(a.step(20));
+      if (!check(a.snapshot(0)).dark[0] || !check(a.snapshot(1)).dark[0]) throw Error('Свет не выключился в обоих прогонах.');
+      check(a.step(80));
+      if (check(a.snapshot(0)).dark[0]) throw Error('Освещение не восстановилось.');
+      if (!check(a.inspect(0, 0, 0)).history.length) throw Error('Не записана траектория агента.');
       for (let i = 0; i < 20; i++) check(b.step(5));
       if (JSON.stringify(original.people) !== JSON.stringify(new Float64Array(saved)))
         throw Error('Следующий такт изменил уже полученный снимок.');

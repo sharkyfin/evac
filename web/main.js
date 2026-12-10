@@ -22,7 +22,18 @@ const reasons = [
   'Толчок',
   'Посадка',
 ];
-const flags = { graph: false, sight: false, path: false, heat: false };
+const flags = {
+  graph: false, sight: false, memory: false, path: false, history: false, search: false,
+  density: false, heat: false, visits: false, exitFlow: false,
+};
+const agentLayers = ['sight', 'memory', 'path', 'history', 'search'];
+const telemetryLayers = ['heat', 'visits', 'exitFlow'];
+const incidentFields = [
+  ['incidentProbability', 'Вероятность за интервал, %', 65, 0, 100],
+  ['incidentInterval', 'Интервал, такты', 240, 40, 36000],
+  ['incidentIntensity', 'Интенсивность дыма', 2, 1, 3],
+  ['incidentScale', 'Масштаб зоны и волн', 3, 1, 5],
+];
 const fields = [
   ['seed', 'Seed', 42, 0, 2147483647],
   ['people', 'Люди', 200, 1, 2147483647],
@@ -35,13 +46,13 @@ const fields = [
   ['capacity', 'Мест в вертолёте', 8, 1, 2147483647],
   ['speedPercent', 'Темп ходьбы, %', 100, 50, 150],
 ];
-for (const [id, title, value, min, max] of fields) {
+for (const [id, title, value, min, max] of [...fields, ...incidentFields]) {
   const label = document.createElement('label'),
     input = document.createElement('input');
   label.textContent = title;
   Object.assign(input, { id, type: 'number', min, max, value, required: true });
   label.append(input);
-  document.querySelector('.fields').append(label);
+  (id.startsWith('incident') ? $('incidentFields') : document.querySelector('.fields')).append(label);
 }
 const read = (id) => Number($(id).value);
 let engine,
@@ -59,35 +70,44 @@ let snapshots = [],
   series = [[], []],
   acc = 0,
   last = 0;
+let layerCache = null;
 function unwrap(result) {
   if (!result.ok) throw Error(result.message);
   return result.value;
 }
-function message(err) {
+function showError(err) {
   $('error').hidden = false;
   $('error').textContent = err.message;
   console.error(err);
 }
-function pause(active) {
+function setPlaying(active) {
   unwrap(engine.play(active));
   playing = active;
   scene.redraw = true;
   $('play').textContent = active ? 'Ⅱ' : '▶';
 }
+function clearSelection() {
+  if (selected !== null) unwrap(engine.watch(current, -1));
+  selected = detail = null;
+  $('inspector').hidden = true;
+}
+
 function switchFloor(f) {
   level = f;
-  selected = null;
-  $('inspector').hidden = true;
-  detail = null;
+  clearSelection();
   scene.selectFloor(level);
   for (const btn of $('floors').children) btn.classList.toggle('selected', +btn.value === level);
   $('roomTitle').textContent = b.map === 2 && f === b.floors - 1 ? 'Вертолётная площадка' : room[b.map];
-  refresh(true);
+  refreshView(true);
 }
-function settings() {
-  return Object.fromEntries([...fields.map(([id]) => [id, read(id)]), ['hazards', $('hazards').checked]]);
+function readSettings() {
+  return {
+    ...Object.fromEntries([...fields, ...incidentFields].map(([id]) => [id, read(id)])),
+    hazards: $('hazards').checked,
+    simulationMode: read('simulationMode'),
+  };
 }
-function reset(cfg, selectedMap = read('map'), selectedMode = read('mode')) {
+function resetSimulation(cfg, selectedMap = read('map'), selectedMode = read('mode')) {
   unwrap(
     engine.reset(
       selectedMap,
@@ -103,8 +123,15 @@ function reset(cfg, selectedMap = read('map'), selectedMode = read('mode')) {
       cfg.limit,
       cfg.capacity,
       cfg.speedPercent,
+      cfg.simulationMode,
+      cfg.incidentProbability,
+      cfg.incidentInterval,
+      cfg.incidentIntensity,
+      cfg.incidentScale,
     ),
   );
+  selected = detail = null;
+  layerCache = null;
   activeConfig = { ...cfg };
   mode = selectedMode;
   current = mode === 2 ? 0 : mode;
@@ -113,7 +140,7 @@ function reset(cfg, selectedMap = read('map'), selectedMode = read('mode')) {
     b.seed = cfg.seed;
     scene.reset(b);
   } else scene.clearActors();
-  pause(false);
+  setPlaying(false);
   $('error').hidden = true;
   acc = 0;
   series = [[], []];
@@ -132,7 +159,7 @@ function reset(cfg, selectedMap = read('map'), selectedMode = read('mode')) {
   switchFloor(b.map === 2 ? 4 : 0);
   if (mode === 2) $('stats').open = true;
 }
-function canvas2d(el) {
+function clearCanvas(el) {
   const w = Math.max(1, Math.round(el.clientWidth * 2)),
     h = Math.max(1, Math.round(el.clientHeight * 2));
   if (el.width !== w || el.height !== h) {
@@ -143,8 +170,8 @@ function canvas2d(el) {
   ctx.clearRect(0, 0, w, h);
   return [ctx, w, h];
 }
-function mini(s) {
-  const [ctx, w, h] = canvas2d($('mini')),
+function drawFloorMap(s) {
+  const [ctx, w, h] = clearCanvas($('mini')),
     scale = Math.min((w - 8) / b.width, (h - 5) / b.height);
   ctx.save();
   ctx.translate((w - scale * b.width) / 2, (h - scale * b.height) / 2);
@@ -182,7 +209,7 @@ function mini(s) {
       ctx.fillStyle = t === 2 ? '#f69260' : '#ba8274';
       ctx.fillRect(x, y, 1, 1);
     }
-  if (detail && flags.sight) {
+  if (detail && (flags.memory || flags.sight)) {
     const known = new Set(detail.known);
     ctx.fillStyle = 'rgba(12,16,24,.75)';
     for (let i = 0; i < b.width * b.height; i++)
@@ -190,8 +217,8 @@ function mini(s) {
   }
   ctx.restore();
 }
-function chart() {
-  const [ctx, w, h] = canvas2d($('chart'));
+function drawEvacuationChart() {
+  const [ctx, w, h] = clearCanvas($('chart'));
   ctx.strokeStyle = '#38414c';
   ctx.lineWidth = 1;
   for (let i = 0; i < 3; i++) {
@@ -216,83 +243,144 @@ function chart() {
       ctx.stroke();
     }
 }
-function inspect(id) {
+function inspectAgent(id, redraw = true) {
+  if (selected !== id) unwrap(engine.watch(current, id));
   selected = id;
-  detail = unwrap(engine.inspect(current, id));
+  detail = unwrap(engine.inspect(current, id, level));
   $('inspector').hidden = false;
   const k = detail;
+  const goal = k.route.length > 1 ? k.route.at(-1) : null;
+  const algorithm = ['', 'Frontier · BFS', 'Дейкстра'][k.searchKind];
   const role = ['Сотрудник', 'Посетитель', 'Незнакомец'][k.role];
   $('agentInfo').innerHTML = [
     `<strong>Агент ${id + 1}</strong>`,
     `${role} · ${(k.speed / 100).toFixed(2)} м/с`,
     `Эгоизм ${k.selfish}% · ${states[k.state]}`,
-    `Обзор ${k.radius} м · ${k.angle}°`,
+    `Обзор ${k.radius} м · ${k.angle}°${k.dark ? " · темно" : ""}${k.smoke ? " · дым " + k.smoke + "/3" : ""}`,
     reasons[k.reason],
-    `Видит клеток: ${k.visible.length} · знает: ${k.known.length}`,
+    `Видит: ${k.visible.length} · помнит на этаже: ${k.known.length}`,
     `Известные клетки выхода: ${k.exits}`,
-    `Осталось шагов: ${Math.max(0, k.route.length - 1)}`,
+        goal ? `Цель · (${goal[0]}, ${goal[1]}), этаж ${goal[2] + 1}` : 'Цель · осмотр',
+    `Шагов: ${Math.max(0, k.route.length - 1)} · в заторе: ${k.blockedTicks} такт.`,
+    algorithm ? `${algorithm} · ${k.searchCount} вершин, такт ${k.searchTick}` : 'Поиск ещё не записан',
   ].join('<br>');
-  scene.overlay(detail, flags, snapshots[current]);
+  if (redraw) redrawLayers(true);
 }
-function refresh(jump = false) {
-  for (let p = 0; p < 2; p++)
-    if (mode === 2 || mode === p) {
-      const snap = unwrap(engine.snapshot(p));
-      const { people, peopleStride } = snap;
-      snap.people = Array.from({ length: people.length / peopleStride }, (_, i) =>
+function readRunSnapshots() {
+  for (let run = 0; run < 2; run++) {
+    if (mode !== 2 && mode !== run) continue;
+    const snapshot = unwrap(run === current ? engine.snapshot(run) : engine.summary(run));
+    if (run === current) {
+      const { people, peopleStride } = snapshot;
+      snapshot.people = Array.from({ length: people.length / peopleStride }, (_, i) =>
         people.subarray(i * peopleStride, (i + 1) * peopleStride),
       );
-      snapshots[p] = snap;
-      if (!series[p].length || series[p].at(-1)[0] !== snap.tick) series[p].push([snap.tick, snap.evacuated]);
     }
-  const s = snapshots[current];
-  scene.snapshot(s, jump);
-  if (selected !== null) inspect(selected);
-  else scene.overlay(null, flags, s);
+    snapshots[run] = snapshot;
+    const history = series[run];
+    if (history.at(-1)?.[0] !== snapshot.tick) history.push([snapshot.tick, snapshot.evacuated]);
+  }
+}
+
+function updateRunStatistics(snapshot) {
   if (b.map === 2 && level === b.floors - 1)
-    $('roomTitle').textContent = s.helicopter
-      ? `Вертолёт на площадке · ${s.capacity} мест`
-      : `Вертолётная площадка · увезено последним рейсом: ${s.passengers}`;
-  const seconds = Math.floor(s.timeline / 10);
+    $('roomTitle').textContent = snapshot.helicopter
+      ? `Вертолёт на площадке · ${snapshot.capacity} мест`
+      : `Вертолётная площадка · увезено последним рейсом: ${snapshot.passengers}`;
+  const seconds = Math.floor(snapshot.timeline / 10);
   $('time').textContent =
     String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
-  $('status').textContent = s.complete ? 'Прогон завершён' : s.alarm ? 'Эвакуация' : 'Обычная жизнь';
-  $('status').classList.toggle('alarm', s.alarm);
-  $('rescued').textContent = s.evacuated;
-  $('of').textContent = 'из ' + s.total;
-  const percent = Math.round(s.fraction * 100) + '%';
+  $('status').textContent = snapshot.complete ? 'Прогон завершён' : snapshot.alarm ? 'Эвакуация' : 'Обычная жизнь';
+  $('status').classList.toggle('alarm', snapshot.alarm);
+  $('rescued').textContent = snapshot.evacuated;
+  $('of').textContent = 'из ' + snapshot.total;
+  const percent = Math.round(snapshot.fraction * 100) + '%';
   $('percent').textContent = percent;
   $('progress').style.width = percent;
-  $('moving').textContent = s.moving;
-  $('stranded').textContent = s.stranded;
-  $('onFloor').textContent = s.floors[level];
-  $('waiting').textContent = s.waiting;
-  $('conflicts').textContent = s.conflicts;
-  $('pushes').textContent = s.pushes;
-  $('chartUnit').textContent = 'чел. · 0–' + Math.max(10, s.timeline / 10).toFixed(0) + ' с';
-  $('comparison').replaceChildren();
-  if (mode === 2)
-    for (let p = 0; p < 2; p++) {
-      const btn = document.createElement('button');
-      btn.textContent = (p ? 'B · Frontier ' : 'A · Reactive ') + snapshots[p].evacuated + '/' + s.total;
-      btn.setAttribute('aria-pressed', String(current === p));
-      btn.onclick = () => {
-        current = p;
-        selected = detail = null;
-        $('inspector').hidden = true;
-        scene.clearActors();
-        refresh(true);
-      };
-      $('comparison').append(btn);
-    }
-  else $('comparison').textContent = current ? 'B · Frontier' : 'A · Reactive';
-  if ($('stats').open) {
-    chart();
-    mini(s);
-  }
-  if (playing && snapshots.filter(Boolean).every((s) => s.complete)) pause(false);
+  $('moving').textContent = snapshot.moving;
+  $('stranded').textContent = snapshot.stranded;
+  $('onFloor').textContent = snapshot.floors[level];
+  $('waiting').textContent = snapshot.waiting;
+  $('conflicts').textContent = snapshot.conflicts;
+  $('pushes').textContent = snapshot.pushes;
+  $('chartUnit').textContent = 'чел. · 0–' + Math.max(10, snapshot.timeline / 10).toFixed(0) + ' с';
 }
-function frame(now) {
+
+function selectComparedRun(run) {
+  clearSelection();
+  current = run;
+  scene.clearActors();
+  refreshView(true);
+}
+
+function updateComparison(total) {
+  const panel = $('comparison');
+  if (mode !== 2) {
+    panel.textContent = current ? 'B · Frontier' : 'A · Reactive';
+    return;
+  }
+  panel.replaceChildren();
+  for (let run = 0; run < 2; run++) {
+    const button = document.createElement('button');
+    const label = run ? 'B · Frontier' : 'A · Reactive';
+    button.textContent = label + ' ' + snapshots[run].evacuated + '/' + total;
+    button.setAttribute('aria-pressed', String(current === run));
+    button.onclick = () => selectComparedRun(run);
+    panel.append(button);
+  }
+}
+
+function readTelemetry(force, tick) {
+  if (!telemetryLayers.some((key) => flags[key])) return null;
+  const key = current + '/' + level;
+  if (force || layerCache?.key !== key || tick - layerCache.tick >= 10)
+    layerCache = { key, tick, data: unwrap(engine.layers(current, level)) };
+  return layerCache.data;
+}
+
+function redrawLayers(force = false) {
+  const snapshot = snapshots[current];
+  const telemetry = readTelemetry(force, snapshot.tick);
+  scene.overlay(detail, flags, snapshot, telemetry);
+  const legend = $('layerLegend');
+  legend.hidden = !telemetry && !flags.density && !flags.search;
+  const entries = [];
+  if (flags.density) entries.push('Синий · плотность людей');
+  if (flags.heat) entries.push('Янтарный · конфликты');
+  if (flags.visits) entries.push('Бирюзовый · посещения');
+  if (flags.search) entries.push('Сиреневый · узлы поиска');
+  if (telemetry) entries.push('Сбор с такта ' + telemetry.since);
+  legend.textContent = entries.join('  /  ');
+  const exits = $('exitReport');
+  exits.hidden = !flags.exitFlow;
+  if (flags.exitFlow && telemetry) {
+    const groups = telemetry.exits;
+    const total = groups.reduce((sum, row) => sum + row[4], 0);
+    const open = groups.filter((row) => !row[5]).length;
+    exits.textContent = groups.length
+      ? `Этаж · выходы ${open}/${groups.length} доступны, ушли ${total}
+` +
+        groups.filter((row) => row[4] || row[5]).map(([x, y, , waits, released, closed]) =>
+          `(${x}, ${y}) · ${closed ? 'закрыт' : 'открыт'} · ушли ${released} · конфликты ${waits}`).join('\n')
+      : 'На этом этаже нет выходов';
+  }
+}
+
+function refreshView(teleport = false) {
+  readRunSnapshots();
+  const snapshot = snapshots[current];
+  scene.updateActors(snapshot, teleport);
+  if (selected !== null && (teleport || snapshot.tick % 3 === 0 || !playing)) inspectAgent(selected, false);
+  redrawLayers(teleport);
+  updateRunStatistics(snapshot);
+  updateComparison(snapshot.total);
+  if ($('stats').open) {
+    drawEvacuationChart();
+    drawFloorMap(snapshot);
+  }
+  if (playing && snapshots.filter(Boolean).every((run) => run.complete)) setPlaying(false);
+}
+function renderFrame(now) {
   const dt = last ? Math.min((now - last) / 1000, 0.4) : 0;
   last = now;
   try {
@@ -302,17 +390,17 @@ function frame(now) {
       if (budget) {
         unwrap(engine.step(budget));
         acc -= budget;
-        refresh();
+        refreshView();
       }
     }
     scene.draw(playing ? Math.min(1, acc) : 1, playing ? dt * rate : 0);
   } catch (err) {
-    pause(false);
-    message(err);
+    setPlaying(false);
+    showError(err);
   }
-  requestAnimationFrame(frame);
+  requestAnimationFrame(renderFrame);
 }
-function wire() {
+function bindViewControls() {
   $('stairs').onclick = () => {
     scene.focusStair();
     $('research').open = false;
@@ -322,57 +410,128 @@ function wire() {
     $('research').open = false;
   };
   $('research').ontoggle = () => {
-    if ($('research').open && window.innerWidth < 760) $('stats').open = false;
+    if ($('research').open && window.innerWidth <= 1050) $('stats').open = false;
   };
   $('stats').ontoggle = () => {
-    if ($('stats').open && window.innerWidth < 760) $('research').open = false;
+    if ($('stats').open && window.innerWidth <= 1050) $('research').open = false;
     if ($('stats').open) {
-      chart();
-      mini(snapshots[current]);
+      drawEvacuationChart();
+      drawFloorMap(snapshots[current]);
     }
   };
-  function targets() {
-    const type = read('eventType'),
-      select = $('target');
-    select.replaceChildren();
-    for (const [id, x, y] of unwrap(engine.eventTargets(type, level)))
-      select.add(new Option('(' + x + ', ' + y + ') · V' + id, id));
+}
+
+function bindEventDialog() {
+  let targets = [];
+  function drawEventMap() {
+    const canvas = $('eventMap');
+    canvas.width = b.width * 4;
+    canvas.height = b.height * 4;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#141a21';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const start = level * b.width * b.height;
+    for (let i = 0; i < b.width * b.height; i++) {
+      const tile = b.tiles[start + i];
+      context.fillStyle = tile === 1 || tile === 2 || tile === 15 ? '#202731' : '#354252';
+      context.fillRect((i % b.width) * 4, Math.floor(i / b.width) * 4, 4, 4);
+    }
+    context.fillStyle = '#68a6a8';
+    for (const [, x, y] of targets) context.fillRect(x * 4, y * 4, 4, 4);
+    const selected = targets.find(([id]) => id === read('target'));
+    if (selected) {
+      context.fillStyle = '#c9ff80';
+      context.fillRect(selected[1] * 4 - 2, selected[2] * 4 - 2, 8, 8);
+    }
   }
+
+  function fillEventTargets() {
+    const type = read('eventType'), select = $('target');
+    targets = unwrap(engine.eventTargets(type, level));
+    select.replaceChildren(...targets.map(([id, x, y]) => new Option(`(${x}, ${y}) · V${id}`, id)));
+    const floorWide = type === 10 || type === 11;
+    select.disabled = floorWide;
+    $('eventMap').hidden = floorWide;
+    if (!floorWide && $('eventDialog').open) drawEventMap();
+  }
+
+  $('eventMap').onclick = (event) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = Math.floor((event.clientX - rect.left) * b.width / rect.width);
+    const y = Math.floor((event.clientY - rect.top) * b.height / rect.height);
+    const target = targets.find(([, tx, ty]) => tx === x && ty === y);
+    if (!target) return;
+    $('target').value = target[0];
+    drawEventMap();
+  };
+  $('target').onchange = drawEventMap;
   $('eventButton').onclick = () => {
-    targets();
+    fillEventTargets();
     $('eventError').textContent = '';
     $('research').open = false;
     $('eventDialog').showModal();
+    if (!$('eventMap').hidden) drawEventMap();
   };
-  $('eventType').onchange = targets;
+  $('eventType').onchange = fillEventTargets;
   document.querySelector('.close-event').onclick = () => $('eventDialog').close();
   $('eventForm').onsubmit = (e) => {
     e.preventDefault();
     try {
       if (!$('target').value) throw Error('На выбранном этаже нет подходящих клеток.');
-      unwrap(engine.event(read('eventType'), read('target')));
+      unwrap(engine.incident(read('eventType'), read('target'), read('eventIntensity'), read('eventScale'),
+        read('eventDuration') * 10, read('eventDelay') * 10));
       $('eventDialog').close();
     } catch (error) {
       $('eventError').textContent = error.message;
     }
   };
-  $('play').onclick = () => pause(!playing);
+}
+
+function bindIncidentLog() {
+  $('eventLog').onclick = () => {
+    const rows = unwrap(engine.incidentLog(current));
+    const labels = ['Тревога', 'Закрытие двери', 'Открытие двери', 'Закрытие выхода', 'Открытие выхода',
+      'Возгорание', 'Распространение огня', 'Дым', 'Прибытие', 'Отправление', 'Свет выключен',
+      'Свет включён', 'Лестница закрыта', 'Лестница открыта', 'Препятствие', 'Препятствие убрано',
+      'Зона закрыта', 'Зона открыта', 'Указатель выключен', 'Указатель включён', 'Дым рассеян',
+      'Очаг потушен', 'Распространение дыма', 'Ослабление дыма', 'Открытие зоны по таймеру'];
+    $('logList').replaceChildren(...rows.map(([tick, type, vertex, applied]) => {
+      const row = document.createElement('li');
+      row.dataset.pending = String(!applied);
+      row.textContent = `${(tick / 10).toFixed(1)} с · ${labels[type] || type}${vertex < 0 ? '' : ' · V' + vertex} · ${applied ? 'применено' : 'ожидает'}`;
+      return row;
+    }));
+    $('logDialog').showModal();
+  };
+  $('closeLog').onclick = () => $('logDialog').close();
+}
+
+function bindPlaybackControls() {
+  $('play').onclick = () => setPlaying(!playing);
+  $('singleStep').onclick = () => {
+    setPlaying(false);
+    unwrap(engine.singleStep());
+    refreshView(true);
+  };
   $('alarm').onclick = () => {
     unwrap(engine.event(0, 0));
-    pause(true);
+    setPlaying(true);
   };
   $('speed').onclick = () => {
     rate = rate === 4 ? 1 : rate * 2;
     $('speed').textContent = '×' + rate;
   };
-  $('reset').onclick = () => reset(activeConfig);
+}
+
+function bindSettings() {
+  $('reset').onclick = () => resetSimulation(activeConfig);
   $('map').onchange = () => {
     const map = read('map'),
       cfg = { ...activeConfig, people: [100, 60, 200][map] };
     $('people').value = cfg.people;
-    reset(cfg);
+    resetSimulation(cfg);
   };
-  $('mode').onchange = () => reset(activeConfig);
+  $('mode').onchange = () => resetSimulation(activeConfig);
   $('options').onclick = () => {
     $('settings').showModal();
   };
@@ -380,29 +539,33 @@ function wire() {
   $('form').onsubmit = (e) => {
     e.preventDefault();
     try {
-      reset(settings());
+      resetSimulation(readSettings());
       $('settings').close();
       document.querySelector('.formerror').textContent = '';
     } catch (err) {
       document.querySelector('.formerror').textContent = err.message;
     }
   };
+}
+
+function bindInspector() {
   for (const key of Object.keys(flags))
     $(key).onclick = () => {
       flags[key] = !flags[key];
       $(key).setAttribute('aria-pressed', String(flags[key]));
-      if ((key === 'sight' || key === 'path') && flags[key] && selected === null) {
+      if (agentLayers.includes(key) && flags[key] && selected === null) {
         const first = snapshots[current].people.find((p) => p[9] === level || p[10] === level);
-        if (first) return inspect(first[0]);
+        if (first) return inspectAgent(first[0]);
       }
-      scene.overlay(detail, flags, snapshots[current]);
+      redrawLayers(true);
     };
   $('dismiss').onclick = () => {
-    selected = null;
-    detail = null;
-    $('inspector').hidden = true;
-    scene.overlay(null, flags, snapshots[current]);
+    clearSelection();
+    redrawLayers();
   };
+}
+
+function bindCsvExport() {
   $('csv').onclick = () => {
     const url = URL.createObjectURL(new Blob([engine.csv()], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
@@ -417,11 +580,17 @@ async function boot() {
   const { default: init } = await import(/* @vite-ignore */ url);
   const module = await init();
   engine = new module.Session();
-  scene = new Scenery(inspect);
+  scene = new Scenery(inspectAgent);
   await scene.load();
-  reset(settings());
-  wire();
-  requestAnimationFrame(frame);
+  resetSimulation(readSettings());
+  bindViewControls();
+  bindEventDialog();
+  bindIncidentLog();
+  bindPlaybackControls();
+  bindSettings();
+  bindInspector();
+  bindCsvExport();
+  requestAnimationFrame(renderFrame);
   window.addEventListener(
     'pagehide',
     (e) => {
@@ -431,6 +600,6 @@ async function boot() {
   );
 }
 boot().catch((err) => {
-  message(err);
+  showError(err);
   $('status').textContent = 'Ошибка загрузки';
 });

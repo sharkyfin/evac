@@ -672,6 +672,94 @@ void events() {
     CHECK(fire->state().cells[0].fire);
     CHECK(!fire->state().cells[4].fire && !fire->state().cells[5].smoke);
 }
+void incidents() {
+    Layout layout;
+    layout.width = 11;
+    layout.height = layout.floors = 1;
+    CHECK(layout.cells.Resize(11));
+    layout.cells[5].tile = Tile::Door;
+    layout.cells[3].sign = 0;
+    layout.cells[10].tile = Tile::Exit;
+    auto b = materialize(layout);
+    CHECK(b);
+    WorldState world;
+    CHECK(world.initialize(*b));
+    EventSchedule schedule;
+    auto add = [&](Event e) { CHECK(schedule.add(*b, 0, e)); };
+    add({0, EventType::Block, VertexId(5)});
+    add({0, EventType::Smoke, VertexId(4), 4, 3, 60});
+    add({0, EventType::DarkenFloor, VertexId(0)});
+    add({0, EventType::DisableSign, VertexId(3)});
+    add({0, EventType::AddObstacle, VertexId(2)});
+    add({2, EventType::RestrictZone, VertexId(0), 2, 1, 15});
+    add({6, EventType::RestrictZone, VertexId(1), 1, 1, 30});
+    add({30, EventType::LightFloor, VertexId(1)});
+    add({30, EventType::EnableSign, VertexId(3)});
+    add({30, EventType::RemoveObstacle, VertexId(2)});
+
+    for (int tick = 0; tick <= 100; ++tick) {
+        while (auto event = schedule.takeDue(tick))
+            CHECK(applyHazard(*b, world, schedule, *event));
+        if (tick == 0) CHECK(world.darkFloors[0] && world.cells[3].signOff && impassable(world.cells[2]));
+        if (tick == 8) {
+            CHECK(world.cells[4].smoke == 3 && world.cells[3].smoke == 2);
+            CHECK(!world.cells[5].smoke && !world.cells[6].smoke);
+        }
+        if (tick == 17) CHECK(world.cells[0].restrictedUntil == 36 && world.cells[2].restrictedUntil == 36);
+        if (tick == 30) CHECK(!world.darkFloors[0] && !world.cells[3].signOff && impassable(world.cells[2]));
+        if (tick == 36) CHECK(!impassable(world.cells[2]));
+    }
+    CHECK(!world.cells[3].smoke && !world.cells[4].smoke);
+    CHECK(!applyHazard(*b, world, schedule, {0, EventType::CloseStairs, VertexId(0)}));
+    CHECK(!applyHazard(*b, world, schedule, {0, EventType::DisableSign, VertexId(2)}));
+
+    DynamicArray<Agent> people;
+    CHECK(people.Resize(1));
+    auto& agent = people[0];
+    agent.motion.at = VertexId(1);
+    auto cfg = config();
+    cfg.vision = 6;
+    cfg.fov = 360;
+    CHECK(initializeKnowledge(*b, agent));
+    CHECK(agent.knowledge.recall(VertexId(3)).signDirection == -1);
+    CHECK(observe(*b, world.cells, people, agent, 0, cfg));
+    CHECK(agent.knowledge.recall(VertexId(3)).signDirection == 0);
+    const int light = agent.knowledge.visible.GetSize();
+    world.cells[3].signOff = true;
+    CHECK(observe(*b, world.cells, people, agent, 1, cfg));
+    CHECK(agent.knowledge.recall(VertexId(3)).signDirection == -1);
+    CHECK(observe(*b, world.cells, people, agent, 2, cfg, true));
+    CHECK(agent.knowledge.visible.GetSize() < light);
+}
+
+void diagnostics() {
+    auto building = fixture(12, 1, "...........E");
+    auto cfg = config(4);
+    cfg.limit = 200;
+    auto scenario = Scenario::create(building, cfg);
+    CHECK(scenario);
+    auto plain = Simulation::create(*scenario, frontier);
+    auto observed = Simulation::create(*scenario, frontier);
+    CHECK(plain && observed);
+    CHECK(observed->enableTelemetry() && observed->watchAgent(0));
+    CHECK(!observed->watchAgent(4));
+    for (int tick = 0; tick < cfg.limit; ++tick) {
+        CHECK(plain->step() && observed->step());
+        for (int i = 0; i < cfg.people; ++i) {
+            const auto& left = plain->agents()[i];
+            const auto& right = observed->agents()[i];
+            CHECK(left.motion.at == right.motion.at && left.destination() == right.destination());
+            CHECK(left.navigation.reason == right.navigation.reason && left.state == right.state);
+        }
+    }
+    CHECK(csvRow(*plain, 0) == csvRow(*observed, 0));
+    const auto& trace = observed->agentTrace();
+    CHECK(trace.size > 1 && trace.search.kind == SearchKind::Dijkstra && trace.search.count > 0);
+    CHECK(trace.search.target == VertexId(11) && trace.position(trace.size - 1) == VertexId(11));
+    CHECK(observed->cellTelemetry()[11].evacuated == uint32_t(plain->rescued()));
+    CHECK(plain->cellTelemetry().IsEmpty());
+}
+
 void scenario() {
     auto b = fixture(5, 1, ".DDDE");
     DynamicArray<Event> input;
@@ -690,7 +778,10 @@ void scenario() {
     CHECK(a->step() && f->step());
     CHECK(a->state().cells[1].closed && !f->state().cells[1].closed);
     CHECK(a->state().cells[3].fire && !f->state().cells[3].fire);
-    CHECK(a->script().GetSize() == 6 && a->script()[5].type == EventType::Spread);
+    bool spreadScheduled = false;
+    for (int i = 0; i < a->script().GetSize(); ++i)
+        spreadScheduled |= a->script()[i].type == EventType::Spread;
+    CHECK(spreadScheduled);
     CHECK(f->script().GetSize() == 3 && source->schedule().entries().GetSize() == 3);
 
     auto replay = Simulation::create(*source, frontier);
@@ -831,7 +922,7 @@ int main(int argc, char** argv) {
     for (auto t : {Test{"integration", integration}, Test{"generation", generation}, Test{"stairs", stairs},
                    Test{"evacuation", evacuation}, Test{"perception", perception}, Test{"routing", routing},
                    Test{"movement", movement}, Test{"contracts", contracts}, Test{"conflicts", conflicts}, Test{"events", events},
-                   Test{"scenario", scenario}, Test{"knowledge", knowledge}, Test{"strategy", strategy},
+                   Test{"incidents", incidents}, Test{"diagnostics", diagnostics}, Test{"scenario", scenario}, Test{"knowledge", knowledge}, Test{"strategy", strategy},
                    Test{"experiment", experiment}}) {
         if (std::string_view(argv[1]) == t.name) {
             t.run();

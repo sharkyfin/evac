@@ -51,6 +51,7 @@ Status Movement::completeTransit(Agent& agent, VertexId target) {
     agent.metrics.distance += building.cost(from, to);
     motion.previous = motion.at;
     motion.at = target;
+    if (telemetry) ++telemetry[target.Index()].visits;
     motion.transit.reset();
     if (auto result = agent.knowledge.visit(target, clock); !result) return result;
     if (!world.alarm && building.cell(to).tile != Tile::Flight)
@@ -111,8 +112,9 @@ bool Movement::reserveStairEntry(VertexId from, VertexId target) {
     auto& passage = world.passages[int(destination.passage)];
     const int direction = stairDirection(destination);
     // Встречная заявка закрывает вход новым попутчикам до выхода группы.
-    if (direction * passage.flow < 0) passage.drainUntil = clock + 150;
-    if (passage.flow && clock < passage.drainUntil) return false;
+    const bool oppositeFlow = direction * passage.flow < 0;
+    if (oppositeFlow) passage.drainUntil = clock + 150;
+    if (passage.flow && (oppositeFlow || clock < passage.drainUntil)) return false;
     if (!world.cells[target.Index()].occupant) {
         passage.flow += direction;
         passage.drainUntil = 0;
@@ -135,6 +137,7 @@ Result<std::optional<VertexId>> Movement::findSideStep(VertexId from) const {
 
 Status Movement::yieldOnStairs(Agent& agent, VertexId target) {
     ++stats.conflicts;
+    if (telemetry) ++telemetry[target.Index()].conflicts;
     if (building.tile(agent.motion.at) == Tile::Stair) {
         auto side = findSideStep(agent.motion.at);
         if (!side) return std::unexpected(side.error());
@@ -154,6 +157,7 @@ Status Movement::yieldOnStairs(Agent& agent, VertexId target) {
 
 Status Movement::handleOccupiedCell(Agent& agent, VertexId target, Agent& occupant) {
     ++stats.conflicts;
+    if (telemetry) ++telemetry[target.Index()].conflicts;
     const Tile from = building.tile(agent.motion.at), to = building.tile(target);
     const int turn = clock + int(agent.id);
     const int blocked = agent.motion.blockedTicks;
