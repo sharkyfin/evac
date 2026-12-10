@@ -26,7 +26,10 @@ try {
   await page.waitForFunction(() => document.querySelector('#status').textContent === 'Обычная жизнь', null, {
     timeout: 90000,
   });
-  assert.equal(await get('floors').locator('button').count(), 8);
+  assert.equal(await get('floors').locator('button').count(), 9);
+  assert.deepEqual(await get('mode').locator('option').allTextContents(), ['Frontier', 'Reactive Greedy']);
+  assert.equal(await get('research').locator('summary').textContent(), 'Информация');
+  assert.equal(await get('compareToggle').getAttribute('aria-pressed'), 'false');
   assert.equal(await get('mapSize').textContent(), '80 × 80');
   await get('play').click();
   await page.waitForFunction(() => document.querySelector('#time').textContent !== '00:00');
@@ -48,6 +51,10 @@ try {
   const center = await get('target').locator('option').filter({ hasText: '(40, 40)' }).getAttribute('value');
   await get('target').selectOption(center);
   await get('eventForm').locator('button.primary').click();
+  await page.getByRole('button', { name: 'Этаж 9', exact: true }).click();
+  assert.match(await get('roomTitle').textContent(), /Вертолётная площадка/u);
+  assert.equal(await get('onFloor').textContent(), '0');
+  await snap('roof');
   await get('speed').click();
   await get('speed').click();
   await get('alarm').click();
@@ -59,6 +66,7 @@ try {
   );
   await get('play').click();
   await snap('alarm');
+  await page.getByRole('button', { name: 'Этаж 8', exact: true }).click();
   await get('research').locator('summary').click();
   await get('graph').click();
   await get('sight').click();
@@ -71,9 +79,20 @@ try {
   assert.equal(await get('floors').locator('button').count(), 3);
   assert.equal(await get('mapSize').textContent(), '100 × 70');
   await page.getByRole('button', { name: 'Этаж 3', exact: true }).click();
+  await get('research').locator('summary').click();
   await get('map').selectOption('1');
   assert.equal(await get('mapSize').textContent(), '80 × 60');
-  assert.equal(await get('floors').locator('button').count(), 4);
+  assert.deepEqual(await get('floors').locator('button').allTextContents(), ['1', '0', '−1', '−2', '−3']);
+  for (const floor of ['−3', '−2', '−1', '0', '1']) {
+    const level = page.getByRole('button', { name: 'Этаж ' + floor, exact: true });
+    await level.click();
+    assert.equal(await level.getAttribute('aria-pressed'), 'true');
+    assert.equal(await get('time').textContent(), '00:00');
+    assert.match(await get('roomTitle').textContent(), floor === '1' ? /Входная будка/u : /Технический уровень/u);
+    if (floor === '−1') await snap('bunker-cut');
+    if (floor === '1') await snap('bunker-entrance');
+  }
+  await page.getByRole('button', { name: 'Этаж −1', exact: true }).click();
   await get('mode').selectOption('0');
   await get('reset').click();
   assert.equal(await get('time').textContent(), '00:00');
@@ -86,7 +105,10 @@ try {
   await get('visitors').fill('35');
   await get('people').fill('20');
   await get('form').locator('button.primary').click();
-  await get('mode').selectOption('2');
+  await get('compareToggle').focus();
+  await page.keyboard.press('Space');
+  assert.equal(await get('compareToggle').getAttribute('aria-pressed'), 'true');
+  assert.equal(await get('mode').isDisabled(), true);
   await get('alarm').click();
   await page.waitForFunction(() => document.querySelector('#time').textContent >= '00:03');
   await get('play').click();
@@ -118,6 +140,17 @@ try {
   const rows = csv.trim().split('\n');
   assert.equal(rows.length, 3);
   assert.equal(rows[1].split(',')[14], rows[2].split(',')[14]);
+  await get('compareToggle').click();
+  assert.equal(await get('mode').inputValue(), '0');
+  assert.equal(await get('mode').isEnabled(), true);
+  assert.equal(await get('compareToggle').getAttribute('aria-pressed'), 'false');
+  assert.equal(await get('time').textContent(), '00:00');
+
+  await page.setViewportSize({ width: 360, height: 800 });
+  const [toggle, mode, choice] = await Promise.all([
+    get('compareToggle').boundingBox(), get('mode').boundingBox(), page.locator('.choice').boundingBox(),
+  ]);
+  assert.ok(toggle.x >= mode.x + mode.width && toggle.x + toggle.width <= choice.x + choice.width);
   const batches = await page.evaluate(async () => {
     const { default: init } = await import('/wasm/engine.mjs');
     const wasm = await init(),
@@ -142,7 +175,12 @@ try {
         check(session.alarm());
       }
       const geometry = check(a.geometry());
-      if (!geometry.signs.length || 'arrows' in geometry) throw Error('Ожидались физические указатели.');
+      if (geometry.exitBoards.length !== 1 || 'signs' in geometry || 'arrows' in geometry)
+        throw Error('Бункер должен иметь одну табличку над наружным выходом.');
+      if (geometry.levels.map(({ number }) => number).join() !== '-3,-2,-1,0,1')
+        throw Error('Некорректные уровни бункера.');
+      for (const board of geometry.exitBoards)
+        if (geometry.tiles[board] !== 9) throw Error('Табличка размещена вне выхода.');
       check(a.watch(0, 0));
       check(a.layers(0, 0));
       const target = check(a.eventTargets(10, 0))[0][0];
@@ -171,6 +209,55 @@ try {
     }
   });
   assert.equal(batches, true);
+  const crossings = await page.evaluate(async () => {
+    const { default: init } = await import('/wasm/engine.mjs');
+    const { Session } = await init();
+    const sim = new Session();
+    function check(result) {
+      if (!result.ok) throw Error(result.message);
+      return result.value;
+    }
+    try {
+      const observed = [];
+      for (const [map, from, to] of [[1, 3, 4], [2, 7, 8]]) {
+        check(sim.reset(map, 1, 40, 42, 100, 0, 0, 6, 120, false, 1400, 1, 100, 0, 65, 240, 2, 3));
+        const { levels, tiles, width, height } = check(sim.geometry());
+        const at = levels[to].height, below = levels[from].height;
+        if (map === 2) {
+          if (levels[to].number !== 9 || levels[to].role !== 3 ||
+              tiles.slice(0, to * width * height).some((tile) => tile === 10 || tile === 18))
+            throw Error('Посадочная зона вынесена за пределы крыши.');
+          if (check(sim.eventTargets(3, to)).length !== 15)
+            throw Error('Цели происшествий должны совпадать с клетками посадки.');
+        }
+        check(sim.play(true));
+        check(sim.alarm());
+        let crossed = false, rescued = false, boarded = false;
+        for (let tick = 0; tick < 1400 && !(crossed && rescued && (map === 1 || boarded)); tick += 4) {
+          check(sim.step(4));
+          const snap = check(sim.snapshot(1));
+          if (snap.passengers > 1) throw Error('Вертолёт превысил вместимость.');
+          rescued ||= snap.evacuated > 0;
+          boarded ||= snap.passengers === 1;
+          for (let i = 0; i < snap.people.length; i += snap.peopleStride) {
+            const [id, , , elevation, , , , , , lower, upper] = snap.people.subarray(i, i + snap.peopleStride);
+            if (lower !== from || upper !== to) continue;
+            if (elevation < below || elevation > at) throw Error('Координата агента вне лестничного марша.');
+            if (!crossed && elevation > below && elevation < at) {
+              const info = check(sim.inspect(1, id, to));
+              if (info.route[0][2] !== from) throw Error('Инспектор и координаты марша расходятся.');
+              crossed = true;
+            }
+          }
+        }
+        observed.push(crossed && rescued && (map === 1 || boarded));
+      }
+      return observed;
+    } finally {
+      sim.delete();
+    }
+  });
+  assert.deepEqual(crossings, [true, true], 'Марши 0 → 1 и 8 → 9, посадка и ограничение вместимости');
   assert.deepEqual(errors, []);
   console.log('WASM, 3 карты, этажи, пауза, тревога, события, инспектор, валидация, A/B и CSV — пройдено.');
 } finally {

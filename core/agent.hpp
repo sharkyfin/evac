@@ -5,7 +5,7 @@
 namespace evac {
 enum class Familiarity { Employee, Visitor, Stranger };
 enum class State { Idle, Sitting, Exploring, Following, Waiting, Stumble, AtPad, Evacuated };
-enum class Reason { Routine, ExitRoute, LocalStep, Frontier, Scan, Conflict, Push, Boarded };
+enum class Reason { Routine, ExitRoute, LocalStep, Frontier, Scan, Conflict, Push, Boarded, Return, Crowd, Stairs, Wait, Reaction, WaitForFlight };
 struct Traits {
     Familiarity familiarity{};
     int speed{}, selfishness{}, model{}, radius{}, angle{};
@@ -27,6 +27,7 @@ class NavigationState {
 
 public:
     Reason reason{Reason::Routine};
+    int nextExitSearch{}, nextFrontierSearch{}, lastKnownExits{}, replannedAt{-1};
     const Path& path() const { return route; }
     int cursor() const { return nextIndex; }
     Reason routeReason() const { return plannedReason; }
@@ -43,6 +44,10 @@ public:
         nextIndex = 0;
         plannedReason = Reason::Routine;
     }
+    void invalidate(int tick) {
+        replannedAt = tick;
+        clear();
+    }
     [[nodiscard]] Status follow(Path path, Reason why) {
         if (path.vertices.GetCount() - 1 != path.edges.GetCount())
             return Fail(ErrorCode::InvalidState, "Некорректная форма маршрута.");
@@ -51,10 +56,10 @@ public:
         reason = plannedReason = why;
         return {};
     }
-    [[nodiscard]] Status followStep(VertexId from, VertexId to, EdgeId edge);
+    [[nodiscard]] Status followStep(VertexId from, VertexId to, EdgeId edge, Reason why = Reason::LocalStep);
 };
 struct AgentMetrics {
-    int distance{}, waitTicks{}, evacuationTick{-1};
+    int distance{}, waitTicks{}, revisits{}, evacuationTick{-1};
 };
 struct Agent {
     AgentId id{};

@@ -65,6 +65,7 @@ struct SearchWorkspace {
 struct LocalStep {
     VertexId target;
     EdgeId edge;
+    Reason reason{Reason::LocalStep};
 };
 // Пустой путь — осмотреться. У одиночного шага нет собственных буферов.
 using Plan = std::variant<Path, LocalStep>;
@@ -76,13 +77,13 @@ class Exploration {
 public:
     const KnownGraph graph;
     const Knowledge& knowledge;
-    const VertexId at;
+    const VertexId at, previous;
     const AgentId id;
     const int heading, tick;
 
     Exploration(const Agent& a, int t, Counters& counters, SearchWorkspace& workspace)
         : stats(counters), search(workspace), graph(a.knowledge, t), knowledge(a.knowledge),
-          at(a.motion.at), id(a.id), heading(a.motion.heading), tick(t) {}
+          at(a.motion.at), previous(a.motion.previous), id(a.id), heading(a.motion.heading), tick(t) {}
     // Поиск и восстановление пути едины. Дерево предыдущего агента недоступно.
     [[nodiscard]] Result<Plan> nearest(bool (*goal)(const Memory&)) const;
 };

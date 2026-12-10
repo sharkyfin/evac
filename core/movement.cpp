@@ -12,9 +12,9 @@ void waitForPassage(Agent& agent) {
     ++agent.motion.blockedTicks;
 }
 
-Status avoidTemporarily(Agent& agent, VertexId cell, int until) {
+Status avoidTemporarily(Agent& agent, VertexId cell, int tick, int until) {
     if (auto result = agent.knowledge.avoid(cell, until); !result) return result;
-    agent.navigation.clear();
+    agent.navigation.invalidate(tick);
     return {};
 }
 } // namespace
@@ -33,7 +33,7 @@ Status Movement::cancelTransit(Agent& agent, VertexId target) {
         world.passages[int(destination.passage)].flow -= stairDirection(destination);
     world.cells[target.Index()].occupant.reset();
     if (auto result = agent.knowledge.block(target, clock); !result) return result;
-    agent.navigation.clear();
+    agent.navigation.invalidate(clock);
     agent.motion.transit.reset();
     agent.state = State::Waiting;
     return {};
@@ -53,6 +53,7 @@ Status Movement::completeTransit(Agent& agent, VertexId target) {
     motion.at = target;
     if (telemetry) ++telemetry[target.Index()].visits;
     motion.transit.reset();
+    agent.metrics.revisits += agent.knowledge.visitedAt(target) != Memory::never;
     if (auto result = agent.knowledge.visit(target, clock); !result) return result;
     if (!world.alarm && building.cell(to).tile != Tile::Flight)
         motion.readyAt = clock + int(deterministicRoll(config.seed, clock, int(agent.id)) % 14);
@@ -150,7 +151,7 @@ Status Movement::yieldOnStairs(Agent& agent, VertexId target) {
     }
     const int blocked = agent.motion.blockedTicks;
     if (blocked > 12 && blocked % 25 == 0)
-        if (auto result = avoidTemporarily(agent, target, clock + 15); !result) return result;
+        if (auto result = avoidTemporarily(agent, target, clock, clock + 15); !result) return result;
     waitForPassage(agent);
     return {};
 }
@@ -162,7 +163,7 @@ Status Movement::handleOccupiedCell(Agent& agent, VertexId target, Agent& occupa
     const int turn = clock + int(agent.id);
     const int blocked = agent.motion.blockedTicks;
     if (from != Tile::Flight && to != Tile::Flight && to != Tile::Pad && blocked >= 24 && turn % 37 == 0)
-        if (auto result = avoidTemporarily(agent, target, clock + 12); !result) return result;
+        if (auto result = avoidTemporarily(agent, target, clock, clock + 12); !result) return result;
 
     const bool mayPush = !stair(from) && !stair(to) && agent.traits.selfishness >= 75 && blocked >= 3 &&
                          !occupant.moving() && occupant.state != State::AtPad && occupant.motion.readyAt <= clock;
@@ -186,7 +187,7 @@ Status Movement::resolveIntent(const Intent& intent) {
     const auto& cell = world.cells[intent.target.Index()];
     if (impassable(cell)) {
         if (auto result = agent.knowledge.block(intent.target, clock); !result) return result;
-        agent.navigation.clear();
+        agent.navigation.invalidate(clock);
         waitForPassage(agent);
         return {};
     }

@@ -29,9 +29,9 @@ Status validateTarget(EventType type, const Cell& cell) {
     case EventType::OpenStairs:
         if (!stair(tile)) return Fail(ErrorCode::InvalidArgument, "Выберите клетку лестницы.");
         break;
-    case EventType::DisableSign:
-    case EventType::EnableSign:
-        if (cell.sign < 0) return Fail(ErrorCode::InvalidArgument, "В этой клетке нет указателя.");
+    case EventType::DisableExitBoard:
+    case EventType::EnableExitBoard:
+        if (!cell.exitBoard) return Fail(ErrorCode::InvalidArgument, "В этой клетке нет таблички «ВЫХОД».");
         break;
     default:
         break;
@@ -47,7 +47,11 @@ Status validateEvent(const Building& building, int clock, Event event) {
     if (event.waves < 1 || event.waves > maxWaves || event.strength < 1 || event.strength > 3 ||
         event.duration < 1 || event.duration > 36000)
         return Fail(ErrorCode::InvalidArgument, "Недопустимые параметры события.");
-    if (isGlobalEvent(event.type)) return {};
+    if (isGlobalEvent(event.type)) {
+        if (event.type != EventType::Alarm && !building.hasLandingPad())
+            return Fail(ErrorCode::InvalidArgument, "У здания нет посадочной площадки.");
+        return {};
+    }
     if (!event.target.Fits(building.graph().VertexCount()))
         return Fail(ErrorCode::OutOfRange, "Неизвестная вершина события.");
     return validateTarget(event.type, building.cell(building.point(event.target)));
@@ -119,7 +123,7 @@ Status igniteCell(const Building& building, WorldState& world, EventSchedule& sc
     if (auto result = world.touch(event.target); !result) return result;
     cell.fire = true;
     if (auto result = releaseSmoke(building, world, schedule, event); !result) return result;
-    if (building.cell(building.point(event.target)).sign >= 0) cell.signOff = true;
+    if (building.cell(building.point(event.target)).exitBoard) cell.exitBoardOff = true;
     if (event.strength == 3)
         if (auto result = scheduleAfter(schedule, building, event, fireInterval, EventType::DarkenFloor,
                                         event.target, 1, event.strength); !result) return result;
@@ -136,7 +140,7 @@ Status spreadFire(const Building& building, WorldState& world, EventSchedule& sc
         if (cell.fire || cell.closed || cell.obstacle) return {};
         if (auto result = world.touch(neighbor); !result) return result;
         cell.fire = true;
-        if (building.cell(building.point(neighbor)).sign >= 0) cell.signOff = true;
+        if (building.cell(building.point(neighbor)).exitBoard) cell.exitBoardOff = true;
         Event smoke = event;
         smoke.target = neighbor;
         if (auto result = releaseSmoke(building, world, schedule, smoke); !result) return result;
@@ -224,9 +228,9 @@ Status applyHazard(const Building& building, WorldState& world, EventSchedule& s
     case EventType::RemoveObstacle:
         cell.obstacle = event.type == EventType::AddObstacle;
         break;
-    case EventType::DisableSign:
-    case EventType::EnableSign:
-        cell.signOff = event.type == EventType::DisableSign;
+    case EventType::DisableExitBoard:
+    case EventType::EnableExitBoard:
+        cell.exitBoardOff = event.type == EventType::DisableExitBoard;
         break;
     default:
         break;

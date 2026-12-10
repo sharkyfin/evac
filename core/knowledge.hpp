@@ -9,10 +9,9 @@ enum class Observation { Never, Current, Stale };
 struct Memory {
     static constexpr uint16_t never = UINT16_MAX; // Максимум 36 000 тактов на прогон.
     uint16_t observed{never}, visited{never}, avoidUntil{};
-    int8_t signDirection : 3 = -1;
-    bool landing : 1 = false;
-    uint8_t inspected : 4 = 0;
+    uint16_t inspected : 4 = 0, smoke : 2 = 0;
     bool known : 1 = false, forbidden : 1 = false, exit : 1 = false, flight : 1 = false, pad : 1 = false;
+    bool landing : 1 = false, crowded : 1 = false, arrival : 1 = false;
     Observation freshness(int tick) const {
         if (observed == never) return Observation::Never;
         return tick - observed < 300 ? Observation::Current : Observation::Stale;
@@ -68,14 +67,17 @@ class Knowledge {
 
 public:
     DynamicArray<VertexId> visible;
-    int lastObservationTick{-1}, exits{}, entryRouteHeading{-1}, crowdHeading{-1};
+    int lastObservationTick{-1}, exits{};
+    int crowd[4]{};
     bool mapChanged{true}, hazardsChanged{};
 
     [[nodiscard]] Status initialize(const Building&, bool staff);
     [[nodiscard]] Status learn(EdgeId);
     [[nodiscard]] Status learnCell(VertexId, std::optional<bool> blocked = {}, int tick = 0);
     [[nodiscard]] Status block(VertexId, int tick);
-    [[nodiscard]] Status readSign(VertexId, int direction);
+    [[nodiscard]] Status recognizeExit(VertexId);
+    [[nodiscard]] Status rememberArrival(VertexId);
+    [[nodiscard]] Status observeCell(VertexId, bool blocked, int tick, uint8_t smoke, bool crowded);
     [[nodiscard]] Status visit(VertexId, int tick);
     [[nodiscard]] Status avoid(VertexId, int until);
     [[nodiscard]] Status inspect(VertexId, uint8_t directions);

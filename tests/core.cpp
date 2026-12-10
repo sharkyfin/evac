@@ -178,7 +178,7 @@ TEST(Building, SimulationKeepsSharedTopologyAfterScenarioDestruction) {
     }();
     ASSERT_TRUE(sim) << sim.error().message;
     EXPECT_EQ(sim->layout().graph().VertexCount(), 3);
-    ASSERT_TRUE(sim->step());
+    while (!sim->agents()[0].moving() && sim->tick() < 25) ASSERT_TRUE(sim->step());
     EXPECT_EQ(sim->agents()[0].destination(), VertexId(1));
 }
 
@@ -193,6 +193,7 @@ TEST(Simulation, PropagatesStrategyFailureAndStops) {
     ASSERT_TRUE(buildingResult) << buildingResult.error().message;
     auto sim = Simulation::create(*buildingResult, c, failure);
     ASSERT_TRUE(sim);
+    while (sim->tick() < 25 && sim->step()) {}
     auto stopped = sim->step();
     ASSERT_FALSE(stopped.has_value());
     EXPECT_EQ(stopped.error().code, ErrorCode::InvalidState);
@@ -211,7 +212,7 @@ TEST_P(BuildingMapTest, GeneratesDeterministicTopology) {
         ASSERT_EQ(b->graph().VertexCount(), same->graph().VertexCount());
         EXPECT_EQ(b->width(), map == Map::Hospital ? 100 : 80);
         EXPECT_EQ(b->height(), map == Map::Hospital ? 70 : map == Map::Bunker ? 60 : 80);
-        EXPECT_EQ(b->floors(), map == Map::Hospital ? 3 : map == Map::Bunker ? 4 : 8);
+        EXPECT_EQ(b->floors(), map == Map::Hospital ? 3 : map == Map::Bunker ? 5 : 9);
         int scanned = 0;
         ASSERT_TRUE(b->graph().ForEachEdge([&](EdgeId e, VertexId v, VertexId n) -> Status {
             Point a = b->point(v), z = b->point(n);
@@ -254,7 +255,7 @@ TEST_P(BuildingMapTest, StairTopologyAndTravelCosts) {
     const auto& b = *building;
     ASSERT_EQ(b.wells().GetSize(), 4);
     for (int i = 0; i < b.wells().GetSize(); ++i)
-        for (int floor = 0; floor + 1 < b.floors(); ++floor) {
+        for (int floor = b.wells()[i].firstFloor; floor < b.wells()[i].lastFloor; ++floor) {
             const auto& well = b.wells()[i];
             auto low = b.cell(well.at(-1, 0, floor)).vertex,
                  high = b.cell(well.at(1, 0, floor + 1)).vertex;
@@ -280,7 +281,7 @@ TEST_P(BuildingMapTest, StairTopologyAndTravelCosts) {
                 }
             }
             // На верхнем этаже окно в перекрытии свободно от мебели и горизонтального пути.
-            ASSERT_TRUE(b.cell(well.at(-1, 2, b.floors() - 1)).tile == Tile::Shaft);
+            ASSERT_TRUE(b.cell(well.at(-1, 2, well.lastFloor)).tile == Tile::Shaft);
             if (i || floor)
                 continue;
             for (bool descend : {false, true}) {
@@ -324,6 +325,217 @@ INSTANTIATE_TEST_SUITE_P(Maps, BuildingMapTest,
                              }
                              return "Unknown";
                          });
+
+TEST(Building, BunkerExitIsInASmallHutAtGrade) {
+    auto building = generate(Map::Bunker, 42);
+    ASSERT_TRUE(building) << building.error().message;
+    const auto& b = *building;
+    ASSERT_EQ(b.floors(), 5);
+    for (int i = 0; i < b.floors(); ++i) {
+        EXPECT_EQ(b.floor(FloorId(i)).number, i - 3);
+        EXPECT_DOUBLE_EQ(b.floor(FloorId(i)).height, (i - 4) * Stairwell::floorHeight);
+        EXPECT_EQ(b.floor(FloorId(i)).role, i == 4 ? FloorRole::Entrance : FloorRole::Underground);
+    }
+    const auto& hut = b.floor(FloorId(4));
+    EXPECT_LT((hut.right - hut.left) * (hut.bottom - hut.top), b.width() * b.height() / 20);
+    int connections = 0;
+    VertexId exit{-1};
+    for (int i = 0; i < b.graph().VertexCount(); ++i) {
+        const VertexId v(i);
+        if (b.tile(v) != Tile::Exit) continue;
+        EXPECT_FALSE(exit.Fits(b.graph().VertexCount()));
+        EXPECT_EQ(b.point(v).floor, FloorId(4));
+        exit = v;
+    }
+    ASSERT_TRUE(b.graph().ForEachEdge([&](EdgeId, VertexId a, VertexId z) -> Status {
+        const auto from = b.point(a).level(), to = b.point(z).level();
+        if (from != to && std::max(from, to) == 4) {
+            EXPECT_EQ(std::min(from, to), 3);
+            ++connections;
+        }
+        return {};
+    }));
+    EXPECT_EQ(connections, 1);
+    auto reached = BFS(b.graph(), exit);
+    ASSERT_TRUE(reached);
+    EXPECT_EQ(reached->order.GetCount(), b.graph().VertexCount());
+    auto cfg = config(100);
+    cfg.map = Map::Bunker;
+    auto scenario = Scenario::create(b, cfg);
+    ASSERT_TRUE(scenario);
+    for (int i = 0; i < cfg.people; ++i) {
+        const auto v = scenario->population()[i].at;
+        EXPECT_EQ(b.tile(v), Tile::Floor);
+        EXPECT_LT(b.point(v).level(), 4);
+    }
+}
+
+TEST(Building, BunkerLabEquipmentOccupiesSolidInteriorTiles) {
+    auto building = generate(Map::Bunker, 42);
+    ASSERT_TRUE(building) << building.error().message;
+    const auto& b = *building;
+    for (int f = 0; f < b.floors(); ++f) {
+        int benches = 0;
+        for (int y = 0; y < b.height(); ++y)
+            for (int x = 0; x < b.width(); ++x) {
+                const auto& cell = b.cell({x, y, f});
+                if (cell.tile != Tile::LabBench) continue;
+                ++benches;
+                EXPECT_TRUE(solid(cell.tile));
+                EXPECT_FALSE(cell.vertex.Fits(b.graph().VertexCount()));
+            }
+        EXPECT_EQ(benches > 0, b.floor(FloorId(f)).role == FloorRole::Underground);
+    }
+}
+
+TEST(Building, RoofIsTheNinthLevelAndHasOnlyPhysicalStairConnections) {
+    auto building = generate(Map::Evolution, 73);
+    ASSERT_TRUE(building) << building.error().message;
+    const auto& b = *building;
+    ASSERT_EQ(b.floors(), 9);
+    EXPECT_EQ(b.floor(FloorId(7)).role, FloorRole::Interior);
+    EXPECT_EQ(b.floor(FloorId(8)).role, FloorRole::Roof);
+    EXPECT_EQ(b.floor(FloorId(8)).number, 9);
+    VertexId pad{-1}, entrance{-1};
+    int crossings = 0, boardingCells = 0, overlookedOfficeFixtures = 0;
+    for (int i = 0; i < b.graph().VertexCount(); ++i) {
+        const VertexId v(i);
+        if (b.tile(v) == Tile::Pad) {
+            EXPECT_EQ(b.point(v).level(), 8);
+            pad = v;
+            ++boardingCells;
+        }
+        if (b.tile(v) == Tile::Exit) {
+            EXPECT_EQ(b.point(v).level(), 0);
+            entrance = v;
+        }
+    }
+    for (int y = 0; y < b.height(); ++y)
+        for (int x = 0; x < b.width(); ++x) {
+            const auto tile = b.cell({x, y, 8}).tile;
+            overlookedOfficeFixtures += tile == Tile::Desk || tile == Tile::Lift || tile == Tile::Sofa;
+        }
+    EXPECT_EQ(overlookedOfficeFixtures, 0);
+    EXPECT_EQ(boardingCells, 15);
+    ASSERT_TRUE(b.graph().ForEachEdge([&](EdgeId, VertexId a, VertexId z) -> Status {
+        const auto from = b.point(a).level(), to = b.point(z).level();
+        if (from != to && std::max(from, to) == 8) {
+            EXPECT_EQ(std::min(from, to), 7);
+            EXPECT_TRUE(stair(b.tile(a)) && stair(b.tile(z)));
+            ++crossings;
+        }
+        return {};
+    }));
+    EXPECT_EQ(crossings, 4);
+    auto reachesRoof = BFS(b.graph(), entrance);
+    ASSERT_TRUE(reachesRoof && pad.Fits(b.graph().VertexCount()));
+    EXPECT_TRUE(reachesRoof->visited[pad.Index()]);
+    auto cfg = config(100);
+    cfg.map = Map::Evolution;
+    auto scenario = Scenario::create(b, cfg);
+    ASSERT_TRUE(scenario);
+    for (int i = 0; i < cfg.people; ++i)
+        EXPECT_LT(b.point(scenario->population()[i].at).level(), 8);
+}
+
+TEST(Building, ExitBoardsOnlyMarkActualOpenings) {
+    for (auto map : {Map::Hospital, Map::Bunker, Map::Evolution}) {
+        auto b = generate(map, 7);
+        ASSERT_TRUE(b);
+        int boards = 0;
+        for (int i = 0; i < b->cells().GetSize(); ++i)
+            if (const auto& cell = b->cells()[i]; cell.exitBoard) {
+                EXPECT_EQ(cell.tile, Tile::Exit);
+                ++boards;
+            }
+        EXPECT_EQ(boards, map == Map::Hospital ? 2 : 1);
+    }
+    auto wide = fixture(4, 2, "...." "EEEE");
+    ASSERT_TRUE(wide);
+    int boards = 0;
+    for (int i = 0; i < wide->cells().GetSize(); ++i) boards += wide->cells()[i].exitBoard;
+    EXPECT_EQ(boards, 1);
+}
+
+TEST(Perception, ExitIdentityRequiresIndependentObservation) {
+    auto b = fixture(6, 2, ".#...E" "......");
+    ASSERT_TRUE(b);
+    WorldState world;
+    ASSERT_TRUE(world.initialize(*b));
+    DynamicArray<Agent> people;
+    ASSERT_TRUE(people.Resize(1));
+    auto& a = people[0];
+    a.traits.familiarity = Familiarity::Stranger;
+    a.motion.at = b->cell({0, 0, 0}).vertex;
+    const auto exit = b->cell({5, 0, 0}).vertex;
+    ASSERT_TRUE(initializeKnowledge(*b, a));
+    const auto cfg = config();
+    ASSERT_TRUE(observe(*b, world.cells, people, a, 1, cfg));
+    EXPECT_FALSE(a.knowledge.knows(exit)); // Стена.
+    a.motion.at = b->cell({4, 0, 0}).vertex;
+    a.motion.heading = 2;
+    ASSERT_TRUE(observe(*b, world.cells, people, a, 2, cfg));
+    EXPECT_FALSE(a.knowledge.knows(exit)); // За спиной.
+    a.motion.heading = 0;
+    world.cells[exit.Index()].smoke = 2;
+    ASSERT_TRUE(observe(*b, world.cells, people, a, 3, cfg));
+    EXPECT_TRUE(a.knowledge.knows(exit));
+    EXPECT_FALSE(a.knowledge.recall(exit).exit); // Клетка видна, табличка в дыму.
+    world.cells[exit.Index()].smoke = 0;
+    ASSERT_TRUE(observe(*b, world.cells, people, a, 4, cfg, true));
+    EXPECT_FALSE(a.knowledge.recall(exit).exit);
+    ASSERT_TRUE(observe(*b, world.cells, people, a, 5, cfg));
+    EXPECT_TRUE(a.knowledge.recall(exit).exit);
+}
+
+TEST(Perception, OpenSidesCanBeConfirmedBeforeAnAgentReachesTheCell) {
+    auto b = fixture(5, 3, "....." "....." "....E");
+    ASSERT_TRUE(b);
+    WorldState world;
+    ASSERT_TRUE(world.initialize(*b));
+    Agent stranger;
+    stranger.traits.familiarity = Familiarity::Stranger;
+    stranger.motion.at = b->cell({0, 1, 0}).vertex;
+    ASSERT_TRUE(initializeKnowledge(*b, stranger));
+    auto cfg = config();
+    cfg.vision = 2;
+    cfg.fov = 360;
+    ASSERT_TRUE(observe(*b, world.cells, {}, stranger, 0, cfg));
+    const auto near = b->cell({2, 1, 0}).vertex, rim = b->cell({3, 1, 0}).vertex;
+    EXPECT_EQ(stranger.knowledge.recall(near).inspected, 15);
+    EXPECT_EQ(stranger.knowledge.visitedAt(near), Memory::never);
+    EXPECT_NE(stranger.knowledge.recall(rim).inspected, 15);
+}
+
+Result<Building> stairFixture(bool down);
+
+TEST(Scenario, VisitorsRecallAConnectedArrivalFromTheEntrance) {
+    auto b = stairFixture(false);
+    ASSERT_TRUE(b);
+    auto cfg = config();
+    cfg.employees = 0;
+    cfg.visitors = 100;
+    auto scenario = Scenario::create(*b, cfg);
+    ASSERT_TRUE(scenario);
+    Agent visitor;
+    visitor.motion.at = scenario->population()[0].at;
+    visitor.traits = scenario->population()[0].traits;
+    ASSERT_TRUE(initializeKnowledge(*b, visitor));
+    ASSERT_TRUE(scenario->recallArrival(visitor));
+    auto known = BFS(KnownGraph(visitor.knowledge), visitor.motion.at);
+    ASSERT_TRUE(known);
+    int stairs = 0, exits = 0;
+    for (int i = 0; i < known->order.GetCount(); ++i) {
+        const auto vertex = known->order[i];
+        EXPECT_TRUE(vertex == visitor.motion.at || visitor.knowledge.recall(vertex).arrival);
+        EXPECT_EQ(visitor.knowledge.observedAt(vertex), Memory::never);
+        stairs += b->tile(vertex) == Tile::Flight;
+        exits += visitor.knowledge.recall(vertex).exit;
+    }
+    EXPECT_EQ(stairs, 13);
+    EXPECT_EQ(exits, 1);
+    EXPECT_LT(known->order.GetCount(), b->graph().VertexCount());
+}
 
 TEST(Perception, RejectsIncompleteWorldAndInvalidAgentHeading) {
     auto building = fixture(3, 1, ".DE");
@@ -435,6 +647,93 @@ TEST(Routing, ReplansAroundBlocksAndRespectsPartialKnowledge) {
     ASSERT_TRUE(planRoute(stranger, frontier, true, 4, counts, search));
     ASSERT_TRUE(stranger.navigation.path().vertices.GetCount() == 0);
 }
+
+TEST(Routing, RemoteUnknownGeometryDoesNotChangeLocalChoices) {
+    auto old = fixture(12, 1, "...........E");
+    auto extended = fixture(17, 1, "................E");
+    ASSERT_TRUE(old && extended);
+    auto next = [](const Building& building, Strategy policy) -> Result<Point> {
+        Agent stranger;
+        stranger.traits.familiarity = Familiarity::Stranger;
+        stranger.motion.at = VertexId(0);
+        if (auto started = initializeKnowledge(building, stranger); !started)
+            return std::unexpected(started.error());
+        Conditions world;
+        if (auto sized = world.Resize(building.graph().VertexCount()); !sized)
+            return std::unexpected(sized.error());
+        auto cfg = config();
+        cfg.vision = 2;
+        cfg.fov = 360;
+        if (auto seen = observe(building, world, {}, stranger, 0, cfg); !seen)
+            return std::unexpected(seen.error());
+        Counters counters;
+        SearchWorkspace search;
+        if (auto planned = planRoute(stranger, policy, true, 0, counters, search); !planned)
+            return std::unexpected(planned.error());
+        if (stranger.knowledge.exits || !stranger.navigation.next())
+            return Fail(ErrorCode::InvalidState, "Нарушена локальность решения.");
+        return building.point(*stranger.navigation.next());
+    };
+    for (auto policy : {reactive, frontier}) {
+        const auto first = next(*old, policy), second = next(*extended, policy);
+        ASSERT_TRUE(first && second);
+        EXPECT_EQ(first->x, second->x);
+        EXPECT_EQ(first->x, 1);
+        EXPECT_EQ(first->y, second->y);
+        EXPECT_EQ(first->floor, second->floor);
+    }
+}
+
+TEST(Evacuation, UnfamiliarAgentTurnsFromDeadEndAndFindsTheExit) {
+    auto b = fixture(7, 1, "EDDDDD.");
+    ASSERT_TRUE(b);
+    for (auto policy : {reactive, frontier}) {
+        auto cfg = config();
+        cfg.employees = cfg.visitors = 0;
+        cfg.vision = 1;
+        cfg.limit = 200;
+        auto sim = Simulation::create(*b, cfg, policy);
+        ASSERT_TRUE(sim);
+        EXPECT_EQ(sim->agents()[0].knowledge.exits, 0);
+        while (!sim->finished()) ASSERT_TRUE(sim->step());
+        EXPECT_EQ(sim->rescued(), 1) << policy.name;
+        EXPECT_EQ(sim->agents()[0].motion.at, VertexId(0));
+    }
+}
+
+TEST(Routing, FlightReversesOnlyWhenTheNextSegmentIsBlocked) {
+    auto b = stairFixture(false);
+    ASSERT_TRUE(b);
+    auto cfg = config();
+    cfg.vision = 2;
+    for (auto policy : {reactive, frontier}) {
+        WorldState world;
+        ASSERT_TRUE(world.initialize(*b));
+        DynamicArray<Agent> people;
+        ASSERT_TRUE(people.Resize(1));
+        auto& agent = people[0];
+        agent.traits.familiarity = Familiarity::Stranger;
+        const auto& well = b->wells()[0];
+        const auto behind = b->cell(well.at(-1, 1, 0)).vertex;
+        const auto ahead = b->cell(well.at(-1, 3, 0)).vertex;
+        agent.motion.at = b->cell(well.at(-1, 2, 0)).vertex;
+        agent.motion.previous = behind;
+        agent.motion.heading = 1;
+        ASSERT_TRUE(initializeKnowledge(*b, agent));
+        ASSERT_TRUE(observe(*b, world.cells, people, agent, 0, cfg));
+        Counters counters;
+        SearchWorkspace search;
+        ASSERT_TRUE(planRoute(agent, policy, true, 0, counters, search));
+        EXPECT_EQ(agent.navigation.next(), ahead);
+        world.cells[ahead.Index()].closed = true;
+        ASSERT_TRUE(observe(*b, world.cells, people, agent, 1, cfg));
+        ASSERT_TRUE(planRoute(agent, policy, true, 1, counters, search));
+        EXPECT_EQ(agent.navigation.next(), behind);
+        EXPECT_EQ(agent.navigation.reason, Reason::Stairs);
+        EXPECT_EQ(agent.navigation.replannedAt, 1);
+    }
+}
+
 void expectOccupancyInvariants(const Simulation& s) {
     SCOPED_TRACE(::testing::Message() << "tick=" << s.tick());
     int reservations = 0;
@@ -517,7 +816,7 @@ TEST(Evacuation, CrossesStairsWithDifferentStrategiesAndFamiliarity) {
                 auto s = Simulation::create(b, c, policy);
                 ASSERT_TRUE(s);
                 auto& a = s->agents()[0];
-                if (!c.employees) {
+                if (role == Familiarity::Stranger) {
                     ASSERT_TRUE(!a.knowledge.recall(low).known && !a.knowledge.recall(high).known);
                     ASSERT_TRUE(a.knowledge.exits == 0);
                 }
@@ -533,7 +832,11 @@ TEST(Evacuation, CrossesStairsWithDifferentStrategiesAndFamiliarity) {
                     ASSERT_TRUE(std::abs(b.climb(b.point(old), b.point(a.motion.at))) <= 2);
                     ASSERT_TRUE(a.knowledge.recall(a.motion.at).visited != Memory::never);
                 }
-                ASSERT_TRUE(s->rescued() == 1 && changes == 1 && steps == 13);
+                const auto end = b.point(a.motion.at);
+                ASSERT_TRUE(s->rescued() == 1 && changes == 1 && steps == 13)
+                    << policy.name << " role=" << int(role) << " down=" << down << " rescued=" << s->rescued()
+                    << " changes=" << changes << " steps=" << steps << " end=" << end.x << "," << end.y << "," << end.level()
+                    << " reason=" << int(a.navigation.reason);
                 ASSERT_TRUE(a.knowledge.recall(low).known && a.knowledge.recall(high).known);
                 ASSERT_TRUE(b.point(a.motion.at).level() == int(!down) && b.tile(a.motion.at) == Tile::Exit);
             }
@@ -622,24 +925,25 @@ TEST(Movement, ReservesReleasesAndCancelsTransit) {
     const auto& b = *fixtureResult;
     auto s = Simulation::create(b, config(), frontier);
     ASSERT_TRUE(s);
-    ASSERT_TRUE(s->step());
     const auto& a = s->agents()[0];
+    while (!a.moving() && s->tick() < 25) ASSERT_TRUE(s->step());
     ASSERT_TRUE(a.destination() && *a.destination() == VertexId(1));
     int time = (600 + a.traits.speed - 1) / a.traits.speed;
     ASSERT_TRUE(a.motion.transit->duration == time);
     ASSERT_TRUE(!s->schedule({0, EventType::Alarm, {}}));
-    ASSERT_TRUE(!s->schedule({1, EventType::Smoke, VertexId(-1)}));
-    ASSERT_TRUE(!s->schedule({1, EventType::CloseExit, VertexId(1)}));
-    ASSERT_TRUE(s->schedule({1, EventType::Block, VertexId(1)}));
+    const auto blockedAt = s->tick();
+    ASSERT_TRUE(!s->schedule({blockedAt, EventType::Smoke, VertexId(-1)}));
+    ASSERT_TRUE(!s->schedule({blockedAt, EventType::CloseExit, VertexId(1)}));
+    ASSERT_TRUE(s->schedule({blockedAt, EventType::Block, VertexId(1)}));
     ASSERT_TRUE(s->step());
     ASSERT_NO_FATAL_FAILURE(expectOccupancyInvariants(*s));
     ASSERT_TRUE(!a.moving() && a.motion.at == VertexId(0) && !s->state().cells[1].occupant);
-    ASSERT_TRUE(s->schedule({2, EventType::Unblock, VertexId(1)}));
+    ASSERT_TRUE(s->schedule({blockedAt + 1, EventType::Unblock, VertexId(1)}));
     while (!s->finished()) {
         ASSERT_TRUE(s->step());
         ASSERT_NO_FATAL_FAILURE(expectOccupancyInvariants(*s));
     }
-    ASSERT_TRUE(s->rescued() == 1 && a.metrics.evacuationTick >= 2 + 2 * time);
+    ASSERT_TRUE(s->rescued() == 1 && a.metrics.evacuationTick >= blockedAt + 1 + 2 * time);
     auto lineResult = fixture(2, 1, ".E");
     ASSERT_TRUE(lineResult) << lineResult.error().message;
     const auto& line = *lineResult;
@@ -648,8 +952,10 @@ TEST(Movement, ReservesReleasesAndCancelsTransit) {
     ASSERT_TRUE(run->schedule({0, EventType::Ignite, VertexId(0)}));
     while (!run->finished())
         ASSERT_TRUE(run->step());
-    ASSERT_TRUE(run->rescued() == 1 && run->agents()[0].metrics.evacuationTick == (600 + run->agents()[0].traits.speed - 1) /
-                                                                  run->agents()[0].traits.speed);
+    const int travel = (600 + run->agents()[0].traits.speed - 1) / run->agents()[0].traits.speed;
+    ASSERT_EQ(run->rescued(), 1);
+    EXPECT_GE(run->agents()[0].metrics.evacuationTick, travel);
+    EXPECT_LT(run->agents()[0].metrics.evacuationTick, travel + 20);
     int end = run->tick();
     ASSERT_TRUE(run->step() && run->tick() == end);
 }
@@ -769,13 +1075,12 @@ TEST(Events, FireSpreadsInWavesAndStopsAtClosedDoor) {
     ASSERT_TRUE(fire->state().cells[0].fire);
     ASSERT_TRUE(!fire->state().cells[4].fire && !fire->state().cells[5].smoke);
 }
-TEST(Events, UpdatesSmokeLightSignsAndTemporaryZones) {
+TEST(Events, UpdatesSmokeLightExitBoardsAndTemporaryZones) {
     Layout layout;
     layout.width = 11;
     layout.height = layout.floors = 1;
     ASSERT_TRUE(layout.cells.Resize(11));
     layout.cells[5].tile = Tile::Door;
-    layout.cells[3].sign = 0;
     layout.cells[10].tile = Tile::Exit;
     auto b = materialize(layout);
     ASSERT_TRUE(b);
@@ -787,12 +1092,12 @@ TEST(Events, UpdatesSmokeLightSignsAndTemporaryZones) {
         {0, EventType::Block, VertexId(5)},
         {0, EventType::Smoke, VertexId(4), 4, 3, 60},
         {0, EventType::DarkenFloor, VertexId(0)},
-        {0, EventType::DisableSign, VertexId(3)},
+        {0, EventType::DisableExitBoard, VertexId(10)},
         {0, EventType::AddObstacle, VertexId(2)},
         {2, EventType::RestrictZone, VertexId(0), 2, 1, 15},
         {6, EventType::RestrictZone, VertexId(1), 1, 1, 30},
         {30, EventType::LightFloor, VertexId(1)},
-        {30, EventType::EnableSign, VertexId(3)},
+        {30, EventType::EnableExitBoard, VertexId(10)},
         {30, EventType::RemoveObstacle, VertexId(2)},
     };
     for (const auto& event : sequence)
@@ -801,35 +1106,42 @@ TEST(Events, UpdatesSmokeLightSignsAndTemporaryZones) {
     for (int tick = 0; tick <= 100; ++tick) {
         while (auto event = schedule.takeDue(tick))
             ASSERT_TRUE(applyHazard(*b, world, schedule, *event));
-        if (tick == 0) ASSERT_TRUE(world.darkFloors[0] && world.cells[3].signOff && impassable(world.cells[2]));
+        if (tick == 0) ASSERT_TRUE(world.darkFloors[0] && world.cells[10].exitBoardOff && impassable(world.cells[2]));
         if (tick == 8) {
             ASSERT_TRUE(world.cells[4].smoke == 3 && world.cells[3].smoke == 2);
             ASSERT_TRUE(!world.cells[5].smoke && !world.cells[6].smoke);
         }
         if (tick == 17) ASSERT_TRUE(world.cells[0].restrictedUntil == 36 && world.cells[2].restrictedUntil == 36);
-        if (tick == 30) ASSERT_TRUE(!world.darkFloors[0] && !world.cells[3].signOff && impassable(world.cells[2]));
+        if (tick == 30) ASSERT_TRUE(!world.darkFloors[0] && !world.cells[10].exitBoardOff && impassable(world.cells[2]));
         if (tick == 36) ASSERT_TRUE(!impassable(world.cells[2]));
     }
     ASSERT_TRUE(!world.cells[3].smoke && !world.cells[4].smoke);
     ASSERT_TRUE(!applyHazard(*b, world, schedule, {0, EventType::CloseStairs, VertexId(0)}));
-    ASSERT_TRUE(!applyHazard(*b, world, schedule, {0, EventType::DisableSign, VertexId(2)}));
+    ASSERT_TRUE(!applyHazard(*b, world, schedule, {0, EventType::DisableExitBoard, VertexId(2)}));
 
     DynamicArray<Agent> people;
     ASSERT_TRUE(people.Resize(1));
     auto& agent = people[0];
-    agent.motion.at = VertexId(1);
+    agent.traits.familiarity = Familiarity::Stranger;
+    agent.motion.at = VertexId(6);
     auto cfg = config();
     cfg.vision = 6;
     cfg.fov = 360;
     ASSERT_TRUE(initializeKnowledge(*b, agent));
-    ASSERT_TRUE(agent.knowledge.recall(VertexId(3)).signDirection == -1);
+    const auto exit = VertexId(10);
+    EXPECT_FALSE(agent.knowledge.recall(exit).exit);
+    world.cells[10].exitBoardOff = true;
     ASSERT_TRUE(observe(*b, world.cells, people, agent, 0, cfg));
-    ASSERT_TRUE(agent.knowledge.recall(VertexId(3)).signDirection == 0);
-    const int light = agent.knowledge.visible.GetSize();
-    world.cells[3].signOff = true;
+    EXPECT_TRUE(agent.knowledge.knows(exit));
+    EXPECT_FALSE(agent.knowledge.recall(exit).exit);
+    EXPECT_FALSE(impassable(world.cells[10]));
+    world.cells[10].exitBoardOff = false;
     ASSERT_TRUE(observe(*b, world.cells, people, agent, 1, cfg));
-    ASSERT_TRUE(agent.knowledge.recall(VertexId(3)).signDirection == -1);
+    EXPECT_TRUE(agent.knowledge.recall(exit).exit);
+    const int light = agent.knowledge.visible.GetSize();
+    world.cells[10].exitBoardOff = true;
     ASSERT_TRUE(observe(*b, world.cells, people, agent, 2, cfg, true));
+    EXPECT_TRUE(agent.knowledge.recall(exit).exit);
     ASSERT_TRUE(agent.knowledge.visible.GetSize() < light);
 }
 
@@ -921,6 +1233,7 @@ TEST(Knowledge, PreservesSparsePagesAndResetsBetweenLayouts) {
         ASSERT_TRUE(k.learn(EdgeId(i)) && k.knows(EdgeId(i)));
         ASSERT_TRUE(k.visit(VertexId(i), i));
     }
+    ASSERT_TRUE(k.recognizeExit(VertexId(16385)));
     ASSERT_TRUE(k.exits == 1 && !k.knows(EdgeId(1)) && !k.knows(VertexId(1000)));
     ASSERT_TRUE(k.visitedAt(VertexId(31)) == 31 && k.visitedAt(VertexId(32)) == 32);
     ASSERT_TRUE(k.observedAt(VertexId(-1)) == Memory::never && k.visitedAt(VertexId(INT_MAX)) == Memory::never);

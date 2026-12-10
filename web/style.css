@@ -76,10 +76,21 @@ main,
   font-size: 17px;
   letter-spacing: -0.4px;
 }
-#mode {
-  color: #d3caff;
+.algorithm-choice {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  padding-left: 4px;
   border-left: 1px solid #59636d;
-  border-radius: 0;
+}
+#mode { color: #d3caff; min-width: 0; }
+#mode:disabled { opacity: 0.58; }
+#compareToggle { padding-inline: 8px; flex: none; }
+#compareToggle[aria-pressed="true"] {
+  background: #4a3c6b;
+  border-color: #9c83d9;
+  color: #fff;
 }
 option {
   background: #252c33;
@@ -472,9 +483,8 @@ input[type='number'] {
   .transport {
     max-width: calc(100vw - 20px);
   }
-  #mode {
-    max-width: 32vw;
-  }
+  #map { max-width: 42vw; }
+  #mode { max-width: 34vw; }
   .pill {
     display: none;
   }

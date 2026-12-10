@@ -21,7 +21,7 @@ class Simulation {
     int telemetryStart{-1};
     std::optional<Error> fault;
     void evacuate(Agent&);
-    void raiseAlarm();
+    Status raiseAlarm();
     void arriveHelicopter();
     Status departHelicopter();
     Status applyEvent(Event);

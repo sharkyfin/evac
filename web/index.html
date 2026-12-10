@@ -22,11 +22,14 @@
           <option value="1">Бункер</option>
         </select>
 
-        <select id="mode" aria-label="Алгоритм">
-          <option value="1">Frontier</option>
-          <option value="0">Reactive Greedy</option>
-          <option value="2">Сравнение A / B</option>
-        </select>
+        <div class="algorithm-choice">
+          <select id="mode" aria-label="Алгоритм">
+            <option value="1">Frontier</option>
+            <option value="0">Reactive Greedy</option>
+          </select>
+          <button id="compareToggle" aria-label="Сравнение A/B" aria-pressed="false"
+            title="Сравнение A/B · переключение начинает новый прогон">A/B</button>
+        </div>
       </div>
       <div id="overview" class="glass"><nav id="floors" aria-label="Выбор этажа"></nav></div>
       <div class="transport glass">
@@ -41,7 +44,7 @@
       </div>
       <div class="bottom">
         <details id="research" class="glass">
-          <summary>Инструменты</summary>
+          <summary>Информация</summary>
           <div class="drawer glass tools">
             <h2>Сценарий</h2>
             <div class="tool-group">
@@ -141,8 +144,8 @@
             <option value="15">Убрать препятствие</option>
             <option value="16">Закрыть зону на время</option>
             <option value="17">Открыть зону</option>
-            <option value="18">Выключить указатель</option>
-            <option value="19">Включить указатель</option>
+            <option value="18">Выключить табличку «ВЫХОД»</option>
+            <option value="19">Включить табличку «ВЫХОД»</option>
             <option value="20">Рассеять дым</option>
             <option value="21">Потушить очаг</option>
           </select></label

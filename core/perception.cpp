@@ -15,7 +15,7 @@ bool clearSightLine(const Building& building, const Conditions& world, Point fro
     const auto* floor = &building.cells()[building.index({0, 0, from.floor})];
     auto opaque = [&](int x, int y) {
         const auto& cell = floor[y * stride + x];
-        if (solid(cell.tile)) return true;
+        if (solid(cell.tile)) return cell.tile != Tile::Helipad;
         const auto& condition = world[cell.vertex.Index()];
         return condition.closed || condition.obstacle || condition.smoke >= 3;
     };
@@ -62,48 +62,37 @@ bool visible(const Building& b, const Conditions& world, Point a, Point z, int h
     if (a.floor != z.floor || !b.inside(a) || !b.inside(z)) return false;
     return visibleOnFloor(b, world, a, z, {heading, radius, std::cos(fov * .00872664626)});
 }
-Status initializeKnowledge(const Building& b, Agent& a, uint32_t seed) {
-    auto& k = a.knowledge;
-    if (auto s = k.initialize(b, a.traits.familiarity == Familiarity::Employee); !s)
-        return s;
-    if (auto s = k.learnCell(a.motion.at); !s) return s;
-    if (auto s = k.visit(a.motion.at, 0); !s) return s;
-    if (a.traits.familiarity != Familiarity::Visitor) return {};
-
-    // Строим короткий возможный маршрут до спавна в обратном направлении.
-    // На каждом шаге выбираем незнакомого соседа без цели «найти выход».
-    VertexId cursor = a.motion.at;
-    for (int step = 0; step < 8; ++step) {
-        std::optional<VertexId> next;
-        EdgeId edge;
-        uint32_t priority{};
-        auto scanned = b.graph().ForEachOutgoing(cursor, [&](VertexId v, EdgeId e) -> Status {
-            if (k.knows(v)) return {};
-            auto score = deterministicRoll(seed ^ uint32_t(a.id), step, v.Index());
-            if (!next || score > priority) {
-                next = v;
-                edge = e;
-                priority = score;
-            }
-            return {};
-        });
-        if (!scanned) return scanned;
-        if (!next) break;
-        if (!step) {
-            k.entryRouteHeading = directionTo(b.point(cursor), b.point(*next));
-        }
-        if (auto s = k.learnCell(*next); !s) return s;
-        if (auto s = k.learn(edge); !s) return s;
-        cursor = *next;
-    }
-    return {};
+Status initializeKnowledge(const Building& b, Agent& a) {
+    auto& knowledge = a.knowledge;
+    if (auto initialized = knowledge.initialize(b, a.traits.familiarity == Familiarity::Employee); !initialized)
+        return initialized;
+    if (auto learned = knowledge.learnCell(a.motion.at); !learned) return learned;
+    return knowledge.visit(a.motion.at, 0);
 }
 namespace {
+bool recognizesExit(const Cell& tile, const Condition& condition, bool dark) {
+    return !dark && condition.smoke < 2 &&
+           ((tile.exitBoard && !condition.exitBoardOff) || tile.tile == Tile::Pad);
+}
+
+void countVisibleMotion(const Building& b, const DynamicArray<Agent>& people, AgentId id, Point at,
+                        const Condition& cell, int (&directions)[4]) {
+    if (!cell.occupant || cell.occupant == id) return;
+    const int other = int(*cell.occupant);
+    if (other < 0 || other >= people.GetSize()) return;
+    const auto& moving = people[other];
+    // Занятая бронь следующей клетки не является вторым наблюдаемым человеком.
+    if (!moving.moving() || b.cell(at).vertex != moving.motion.at) return;
+    const int direction = directionTo(at, b.point(*moving.destination()));
+    if (direction >= 0) ++directions[direction];
+}
+
 Status recordVisibleCells(const Building& b, const Conditions& world, const DynamicArray<Agent>& people,
-                          Agent& agent, Point center, int extent, int tick, const auto& withinView) {
+                          Agent& agent, Point center, int extent, int tick, bool dark, const auto& withinView) {
     auto& knowledge = agent.knowledge;
     const int xMin = std::max(0, center.x - extent), xMax = center.x + std::min(extent, b.width() - 1 - center.x);
     const int yMin = std::max(0, center.y - extent), yMax = center.y + std::min(extent, b.height() - 1 - center.y);
+    int directions[4]{};
     for (int y = yMin; y <= yMax; ++y)
         for (int x = xMin; x <= xMax; ++x) {
             const Point p{x, y, center.floor};
@@ -111,17 +100,16 @@ Status recordVisibleCells(const Building& b, const Conditions& world, const Dyna
             if (solid(tile.tile) || !withinView(p)) continue;
             const VertexId vertex = tile.vertex;
             const auto& cell = world[vertex.Index()];
-            if (auto s = knowledge.learnCell(vertex, impassable(cell), tick); !s) return s;
-            const int sign = tile.sign;
-            if (sign >= 0 && sign <= 3)
-                if (auto result = knowledge.readSign(vertex, cell.signOff || cell.smoke >= 2 ? -1 : sign); !result)
-                    return result;
-            if (auto s = knowledge.visible.Append(vertex); !s)
-                return s;
-
-            if (cell.occupant && cell.occupant != agent.id && people[int(*cell.occupant)].moving())
-                knowledge.crowdHeading = people[int(*cell.occupant)].motion.heading;
+            if (auto seen = knowledge.observeCell(vertex, impassable(cell), tick, cell.smoke,
+                                                  cell.occupant && cell.occupant != agent.id); !seen)
+                return seen;
+            if (recognizesExit(tile, cell, dark))
+                if (auto learned = knowledge.recognizeExit(vertex); !learned) return learned;
+            if (auto shown = knowledge.visible.Append(vertex); !shown) return shown;
+            countVisibleMotion(b, people, agent.id, p, cell, directions);
         }
+    for (int i = 0; i < 4; ++i)
+        knowledge.crowd[i] = knowledge.crowd[i] / 2 + std::min(4, directions[i]);
     return {};
 }
 
@@ -135,17 +123,20 @@ Status observeStairNeighbors(const Building& building, const Conditions& world, 
     });
 }
 
-uint8_t inspectDirections(const Building& b, const Agent& agent, VertexId vertex, int tick, const auto& withinView) {
-    if (vertex == agent.motion.at && b.tile(vertex) == Tile::Flight) return 15;
-
-    uint8_t inspected = 0;
+uint8_t inspectedDirections(const Building& b, const Agent& agent, VertexId vertex, int tick, const auto& withinView) {
+    constexpr uint8_t allDirections = 15;
+    if (vertex == agent.motion.at && b.tile(vertex) == Tile::Flight) return allDirections;
+    uint8_t inspected = agent.knowledge.recall(vertex).inspected;
     const Point at = b.point(vertex);
-    for (int direction = 0; direction < 4; ++direction) {
+    for (int direction = 0; direction < 4 && inspected != allDirections; ++direction) {
+        const auto bit = uint8_t(1u << direction);
+        if (inspected & bit) continue;
         const Point neighbor{at.x + dx[direction], at.y + dy[direction], at.floor};
-        if (!b.inside(neighbor) ||
-            (vertex == agent.motion.at && direction == agent.motion.heading && !b.joinsOnFloor(at, neighbor)) ||
-            (solid(b.cell(neighbor).tile) ? withinView(neighbor) : agent.knowledge.observedAt(b.cell(neighbor).vertex) == tick))
-            inspected |= uint8_t(1u << direction);
+        const bool atThreshold = vertex == agent.motion.at && direction == agent.motion.heading;
+        if (!b.inside(neighbor) || (atThreshold && !b.joinsOnFloor(at, neighbor)) ||
+            (solid(b.cell(neighbor).tile) ? withinView(neighbor)
+                                        : agent.knowledge.observedAt(b.cell(neighbor).vertex) == tick))
+            inspected |= bit;
     }
     return inspected;
 }
@@ -181,19 +172,17 @@ Status observe(const Building& b, const Conditions& world, const DynamicArray<Ag
     int extent = (radius * 10 + 5) / 6;
     k.visible.Reset();
     k.lastObservationTick = tick;
-    k.crowdHeading = -1;
     const Vision vision{a.motion.heading, radius, std::cos(fov * .00872664626)};
     auto withinView = [&](Point p) { return visibleOnFloor(b, world, center, p, vision); };
-    if (auto result = recordVisibleCells(b, world, people, a, center, extent, tick, withinView); !result)
+    if (auto result = recordVisibleCells(b, world, people, a, center, extent, tick, dark, withinView); !result)
         return result;
     if (k.knowsPlan()) return observeStairNeighbors(b, world, a, tick);
 
     for (int i = 0; i < k.visible.GetSize(); ++i) {
         const VertexId vertex = k.visible[i];
         if (impassable(world[vertex.Index()]) && vertex != a.motion.at) continue;
-        if (auto result = k.inspect(vertex, inspectDirections(b, a, vertex, tick, withinView)); !result)
-            return result;
         if (auto result = learnVisibleEdges(b, world, a, vertex, tick); !result) return result;
+        if (auto noted = k.inspect(vertex, inspectedDirections(b, a, vertex, tick, withinView)); !noted) return noted;
     }
     return {};
 }

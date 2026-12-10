@@ -10,6 +10,7 @@ Metrics measure(const Simulation& s) {
         m.visitors += a.traits.familiarity == Familiarity::Visitor;
         m.distance += a.metrics.distance * .1;
         m.totalWait += a.metrics.waitTicks;
+        m.revisits += a.metrics.revisits;
         if (a.metrics.evacuationTick >= 0) {
             int elapsed = a.metrics.evacuationTick - s.state().alarmAt;
             ++m.evacuated;

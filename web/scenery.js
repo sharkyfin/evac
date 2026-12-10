@@ -2,6 +2,7 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { FloorRole } from './levels.js';
 
 const cube = new T.BoxGeometry(),
   ball = new T.IcosahedronGeometry(1, 0);
@@ -114,29 +115,33 @@ function helicopter() {
 // общее граничное кольцо. Высота и поворот меняются непрерывно между плитами.
 const twist = Math.PI / 48;
 const overviewTwist = Math.PI / 22;
+const overviewHeight = 1.35;
+
+function towerProfile(b, mini) {
+  return mini
+    ? { bays: 10, halfX: 2.65, halfZ: 1.95, exponent: 5, twist: overviewTwist }
+    : { bays: 28, halfX: b.width / 2, halfZ: b.height / 2, exponent: 28, twist };
+}
+
+function towerCorner(profile, index, level, height, offset = 0) {
+  const { bays, halfX, halfZ, exponent } = profile;
+  const side = Math.floor(index / bays) % 4;
+  const u = (2 * (index % bays)) / bays - 1;
+  const radius = 1 / Math.pow(1 + Math.pow(Math.abs(u), exponent), 1 / exponent);
+  const x = [1, -u, -1, u][side] * (halfX + offset) * radius;
+  const z = [u, 1, -u, -1][side] * (halfZ + offset) * radius;
+  const angle = level * profile.twist;
+  return new T.Vector3(x * Math.cos(angle) + z * Math.sin(angle), height, z * Math.cos(angle) - x * Math.sin(angle));
+}
+
 function tower(b, floor, mini = false) {
   const vertices = [],
     colors = [];
-  const bays = mini ? 10 : 28,
-    strips = 4;
-  const height = mini ? 1.35 : b.floorHeight;
-  const halfX = mini ? 2.65 : b.width / 2,
-    halfZ = mini ? 1.95 : b.height / 2;
-  function corner(index, t, offset = 0) {
-    const side = Math.floor(index / bays) % 4,
-      u = (2 * (index % bays)) / bays - 1;
-    // Скругление углов плавно соединяет плоские участки витражей.
-    const exponent = mini ? 5 : 28;
-    const radius = 1 / Math.pow(1 + Math.pow(Math.abs(u), exponent), 1 / exponent);
-    const x = [1, -u, -1, u][side] * (halfX + offset) * radius;
-    const z = [u, 1, -u, -1][side] * (halfZ + offset) * radius;
-    const angle = (floor + t) * (mini ? overviewTwist : twist);
-    return new T.Vector3(
-      x * Math.cos(angle) + z * Math.sin(angle),
-      (floor + t) * height - (mini ? 0 : 0.41),
-      z * Math.cos(angle) - x * Math.sin(angle),
-    );
-  }
+  const profile = towerProfile(b, mini);
+  const { bays } = profile, strips = 4;
+  const height = mini ? overviewHeight : b.floorHeight;
+  const base = b.levels[floor].height / b.floorHeight * height - (mini ? 0 : 0.41);
+  const corner = (index, t, offset = 0) => towerCorner(profile, index, floor + t, base + t * height, offset);
   function quad(a, b, c, d, color) {
     for (const v of [a, b, d, b, c, d]) {
       vertices.push(v.x, v.y, v.z);
@@ -351,46 +356,57 @@ function surroundings(b) {
   }
   return p.finish();
 }
-// Песчаная поверхность стоит на фиксированной отметке. В разрезе открываем
-// грунт от кромки выбранного уровня до поверхности, сохраняя все его слои.
+// Соединяем два прямоугольных контура четырьмя плоскостями.
+function terrainRing(color) {
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.BufferAttribute(new Float32Array(24), 3));
+  const indices = [];
+  for (let i = 0; i < 4; ++i) {
+    const next = (i + 1) % 4;
+    indices.push(i, next, i + 4, next, next + 4, i + 4);
+  }
+  geometry.setIndex(indices);
+  const mesh = new T.Mesh(geometry, new T.MeshStandardMaterial({ color, roughness: 1, flatShading: true }));
+  mesh.userData.ownGeometry = mesh.userData.ownMaterial = true;
+  return mesh;
+}
+
+function setTerrainRing(mesh, inner, outer, innerY, outerY) {
+  const positions = mesh.geometry.getAttribute('position');
+  for (const [offset, [left, top, right, bottom], y] of [[0, inner, innerY], [4, outer, outerY]]) {
+    positions.setXYZ(offset, left, y, top);
+    positions.setXYZ(offset + 1, right, y, top);
+    positions.setXYZ(offset + 2, right, y, bottom);
+    positions.setXYZ(offset + 3, left, y, bottom);
+  }
+  positions.needsUpdate = true;
+  mesh.geometry.computeVertexNormals();
+  mesh.geometry.computeBoundingSphere();
+}
+
+// Угол откоса оставляет выбранный этаж видимым при наклоне камеры до 0,65 рад.
+const sectionSlope = 0.8;
+function positionBunkerSection(terrain, layout, floor) {
+  const { cut, ground, horizon, surfaceHeight } = terrain;
+  const { left, top, right, bottom, height, role } = floor;
+  const x = layout.width / 2, z = layout.height / 2;
+  const spread = (surfaceHeight - height) * sectionSlope;
+  const footprint = [left - x, top - z, right - x, bottom - z];
+  const opening = [left - x - spread, top - z - spread, right - x + spread, bottom - z + spread];
+  setTerrainRing(ground, opening, horizon, surfaceHeight, surfaceHeight);
+  cut.visible = role !== FloorRole.Entrance;
+  if (cut.visible) setTerrainRing(cut, footprint, opening, height, surfaceHeight);
+}
+
 function desert(b) {
   const group = new T.Group(),
     p = new Parts();
   const x = b.width / 2,
     z = b.height / 2,
-    margin = 18;
-  const vertices = [],
-    colors = [];
-  const layers = ['#704034', '#8a4b37', '#b36b47', '#9e583c', '#c17b50', '#e1a466', '#d99c60'];
-  const subdivisions = 32;
-  function point(i, j) {
-    const t = j / layers.length,
-      side = Math.floor(i / subdivisions) % 4;
-    const u = (2 * (i % subdivisions)) / subdivisions - 1;
-    const a = (i * 2 * Math.PI) / (4 * subdivisions);
-    const wave = Math.sin(t * Math.PI) * (0.036 * Math.sin(9 * a + j * 0.4) + 0.019 * Math.cos(23 * a));
-    return [[1, -u, -1, u][side] * (x + t * margin), t + wave, [u, 1, -u, -1][side] * (z + t * margin)];
-  }
-  for (let j = 0; j < layers.length; ++j)
-    for (let i = 0; i < 4 * subdivisions; ++i) {
-      const a = point(i, j),
-        r = point(i + 1, j),
-        c = point(i + 1, j + 1),
-        l = point(i, j + 1);
-      const color = new T.Color(layers[j]).multiplyScalar(0.94 + 0.09 * Math.sin(i * 73 + j));
-      for (const v of [a, l, r, r, l, c]) {
-        vertices.push(...v);
-        colors.push(color.r, color.g, color.b);
-      }
-    }
-  const cut = coloredMesh(vertices, colors);
-  group.add(cut);
-  const w = x + margin,
-    d = z + margin;
-  for (const side of [-1, 1]) {
-    p.part(side * (w + 100), -0.5, 0, 200, 1, 2 * d, '#d6a36a');
-    p.part(0, -0.5, side * (d + 100), 2 * w + 400, 1, 200, '#d6a36a');
-  }
+    entrance = b.levels.find(({ role }) => role === FloorRole.Entrance);
+  const maxSpread = (entrance.height - b.levels[0].height) * sectionSlope;
+  const w = x + maxSpread,
+    d = z + maxSpread;
   // Невысокие дюны, выходы породы и редкая растительность за пределами среза.
   for (let i = 0; i < 420; ++i) {
     const px = 124 * Math.sin(481 * i),
@@ -429,33 +445,82 @@ function desert(b) {
     }
   }
   for (const offset of [-1.7, 1.7]) p.part(-w - 61, 0.03, offset, 98, 0.05, 0.75, '#b38459');
-  // Входной тамбур, вентиляционные оголовки и сигнальная мачта на поверхности.
-  p.part(-w - 7, 2.05, 0, 9, 4.1, 8, '#848475');
-  p.part(-w - 7, 4.2, 0, 10.2, 0.5, 9, '#a4a296');
-  p.part(-w - 11.55, 1.8, 0, 0.18, 3.6, 4.4, '#374346');
-  p.part(-w - 11.7, 3.55, 0, 0.24, 0.34, 2.5, '#efc46f');
-  p.part(-w - 4, 6.1, 2, 0.18, 12.2, 0.18, '#635951');
-  p.part(-w - 4, 12.4, 2, 0.32, 0.4, 0.32, '#dc5436', ball);
+  // Вентиляционные оголовки за контуром разреза.
   for (const u of [-9, 5, 10]) {
     p.part(u, 1.5, -d - 6, 3.4, 3, 3.4, '#6c7771');
     for (let j = 0; j < 4; ++j) p.part(u, 1.1 + j * 0.48, -d - 4.27, 3, 0.18, 0.1, '#2d3838');
     p.part(u, 3.2, -d - 6, 4, 0.41, 4, '#949883');
   }
   const surface = p.finish();
-  surface.position.y = b.floors * b.floorHeight + 2;
-  group.add(surface);
-  group.userData.cut = cut;
-  group.userData.surface = surface;
+  surface.position.y = entrance.height;
+  const cut = terrainRing('#80664f');
+  const ground = terrainRing('#bb9c70');
+  group.add(surface, cut, ground);
+  group.userData = { cut, ground, surfaceHeight: entrance.height, horizon: [-w - 200, -d - 200, w + 200, d + 200] };
+  positionBunkerSection(group.userData, b, entrance);
   return group;
 }
 
-function overview(b) {
+const overviewY = (b, floor) => b.levels[floor].height * overviewHeight / b.floorHeight;
+
+function padPaint(parts, x, z, width) {
+  for (const side of [-1, 1])
+    parts.part(x + side * width * 0.21, 0.06, z, width * 0.11, 0.04, width * 0.86, '#fff1b4');
+  parts.part(x, 0.06, z, width * 0.44, 0.04, width * 0.10, '#fff1b4');
+}
+
+function overviewRoof(b, floor, helipad) {
+  const profile = towerProfile(b, true);
+  const height = overviewY(b, floor);
+  const vertices = [], colors = [], color = new T.Color('#596873');
+  for (let i = 0; i < 4 * profile.bays; ++i) {
+    vertices.push(0, height, 0,
+      ...towerCorner(profile, i + 1, floor, height).toArray(),
+      ...towerCorner(profile, i, floor, height).toArray());
+    for (let j = 0; j < 3; ++j) colors.push(color.r, color.g, color.b);
+  }
+  const roof = new T.Group();
+  roof.add(coloredMesh(vertices, colors));
+  if (!helipad) return roof;
+
+  const sx = 2 * profile.halfX / b.width, sz = 2 * profile.halfZ / b.height;
+  const x = (helipad.x - (b.width - 1) / 2) * sx;
+  const z = (helipad.z - (b.height - 1) / 2) * sz;
+  const p = new Parts();
+  p.part(x, 0.021, z, helipad.width * sx, 0.036, helipad.depth * sz, '#384951');
+  padPaint(p, x, z, helipad.depth * sz * 0.8);
+  const markings = p.finish();
+  markings.position.y = height;
+  markings.rotation.y = floor * overviewTwist;
+  roof.add(markings);
+  const center = new T.Vector3(x, 0.039, z).applyAxisAngle(T.Object3D.DEFAULT_UP, markings.rotation.y);
+  roof.userData.helipad = { center: center.add(markings.position), scale: Math.min(sx, sz) };
+  return roof;
+}
+
+function overviewEntrance(b, floor) {
+  const w = 7.6 * (floor.right - floor.left) / b.width;
+  const d = 4.7 * (floor.bottom - floor.top) / b.height;
+  const x = 7.6 * ((floor.left + floor.right) / (2 * b.width) - 0.5);
+  const z = 4.7 * ((floor.top + floor.bottom) / (2 * b.height) - 0.5);
+  const p = new Parts();
+  p.part(x, 0.32, z, w, 0.64, d, '#888c81');
+  p.part(x, 0.67, z, w + 0.14, 0.12, d + 0.13, '#bbb5a3');
+  return p.finish();
+}
+
+function overview(b, helipad) {
   const group = new T.Group(),
     base = new Parts();
   group.userData.levels = [];
   for (let f = 0; f < b.floors; ++f) {
     let level;
-    if (b.map === 2) level = tower(b, f, true);
+    const role = b.levels[f].role;
+    if (role === FloorRole.Roof) level = overviewRoof(b, f, helipad);
+    else if (role === FloorRole.Entrance) {
+      level = overviewEntrance(b, b.levels[f]);
+      level.position.y = overviewY(b, f);
+    } else if (b.map === 2) level = tower(b, f, true);
     else {
       const p = new Parts();
       p.part(0, 0.68, 0, 7.6, 1.23, 4.7, b.map ? '#656963' : '#99b3ae');
@@ -472,30 +537,21 @@ function overview(b) {
           for (let j = -2; j <= 2; ++j) p.part(side * 3.81, 0.69, j * 0.84, 0.08, 0.74, 0.65, '#425967');
         }
       level = p.finish();
-      level.position.y = f * 1.35;
-      level.traverse((o) => {
-        if (!o.isMesh) return;
-        o.material = o.material.clone();
-        o.userData.ownMaterial = true;
-      });
+      level.position.y = overviewY(b, f);
     }
+    level.traverse((o) => {
+      if (!o.isMesh || o.userData.ownMaterial) return;
+      o.material = o.material.clone();
+      o.userData.ownMaterial = true;
+    });
     group.userData.levels.push(level);
     group.add(level);
   }
   if (b.map === 1) {
-    const top = b.floors * 1.35;
-    base.part(0, -0.23, 0, 9.8, 0.46, 5.15, '#774d3b');
-    base.part(0, top + 0.25, 0, 9.86, 0.53, 5.26, '#d09a62');
-    base.part(-1.5, top + 0.92, 0, 2, 0.85, 1.65, '#86887c');
-    base.part(-1.5, top + 1.38, 0, 2.2, 0.15, 1.8, '#aeab98');
-    for (const u of [1, 1.75]) base.part(u, top + 0.95, 0, 0.48, 0.9, 0.56, '#777c77');
+    base.part(0, overviewY(b, 0) - 0.23, 0, 9.8, 0.46, 5.15, '#774d3b');
+    const surface = overviewY(b, b.levels.findIndex(({ role }) => role === FloorRole.Entrance));
+    base.part(0, surface - 0.12, 0, 9.86, 0.24, 5.26, '#d09a62');
   } else base.part(0, -0.23, 0, 8.5, 0.45, 7, '#515c65');
-  if (b.map === 2) {
-    const top = b.floors * 1.35;
-    base.part(0, top - 0.01, 0, 2.7, 0.1, 2.7, '#666959', tube);
-    for (const x of [-0.47, 0.47]) base.part(x, top + 0.06, 0, 0.19, 0.04, 1.37, '#e8d480');
-    base.part(0, top + 0.06, 0, 0.95, 0.04, 0.18, '#e8d480');
-  }
   group.add(base.finish());
   return group;
 }
@@ -539,41 +595,91 @@ function facade(b, floor) {
     }
   return parts.finish();
 }
-function furnishing(p, t, x, z, pair) {
-  if (t === 3 || t === 4) {
-    const w = pair ? 1.85 : 0.9;
-    x += pair ? 0.5 : 0;
-    for (let side of [-1, 1]) p.part(x + side * (w / 2 - 0.13), 0.35, z, 0.12, 0.7, 0.68, '#54585a');
-    p.part(x, 0.78, z, w, 0.16, 0.9, t === 3 ? '#ac8663' : '#b0c9c4');
-    if (t === 3) {
-      p.part(x, 0.99, z - 0.17, 0.13, 0.34, 0.12, '#434951');
-      p.part(x, 1.22, z - 0.19, 0.76, 0.45, 0.09, '#273b48');
-      p.part(x, 1.23, z - 0.135, 0.65, 0.32, 0.02, '#71919a');
-      p.part(x, 0.89, z + 0.17, 0.45, 0.035, 0.15, '#525e63');
-      p.part(x + 0.37, 0.36, z + 0.43, 0.48, 0.12, 0.43, '#505d63');
-      p.part(x + 0.37, 0.59, z + 0.64, 0.5, 0.5, 0.1, '#677478');
-    } else {
-      p.part(x, 0.94, z, w, 0.21, 0.85, '#d8e2d9');
-      p.part(x - w * 0.27, 1.09, z, w * 0.32, 0.12, 0.73, '#f3eadc');
-      p.part(x + w * 0.16, 1.07, z, w * 0.55, 0.08, 0.82, '#73abae');
-    }
-  } else if (t === 5) {
-    p.part(x, 0.53, z, 0.9, 1.02, 0.92, '#939281');
-    p.part(x, 0.62, z, 0.95, 0.08, 0.96, '#696f68');
-  } else if (t === 6) {
-    p.part(x, 0.28, z, 0.57, 0.55, 0.57, '#b0876b', tube);
-    p.part(x, 0.8, z, 0.105, 1, 0.1, '#6b6346');
-    for (let j = 0; j < 5; j++)
-      p.part(
-        x + Math.cos(j * 2.4) * 0.23,
-        1.03 + j * 0.12,
-        z + Math.sin(j * 2.4) * 0.23,
-        0.38,
-        0.48,
-        0.34,
-        j % 2 ? '#50795a' : '#6d8957',
-        ball,
-      );
+const equipmentTile = { desk: 3, bed: 4, crate: 5, plant: 6, labBench: 19 };
+
+function equipmentBase(p, x, z, width, finish) {
+  for (const side of [-1, 1])
+    p.part(x + side * (width / 2 - 0.12), 0.35, z, 0.12, 0.7, 0.68, '#5e6870');
+  p.part(x, 0.77, z, width, 0.14, 0.9, finish);
+}
+
+function equipmentDisplay(p, x, y, z, width, height, frame, screen) {
+  p.part(x, y, z, width, height, 0.09, frame);
+  p.part(x, y, z + 0.049, width - 0.09, height - 0.08, 0.014, screen);
+}
+
+function officeWorkstation(p, x, z, width) {
+  equipmentBase(p, x, z, width, '#baa68f');
+  p.part(x, 0.94, z - 0.16, 0.12, 0.22, 0.11, '#33424b');
+  p.part(x, 0.855, z - 0.12, 0.39, 0.035, 0.26, '#465760');
+  equipmentDisplay(p, x, 1.28, z - 0.19, 0.81, 0.52, '#283842', '#537e96');
+  p.part(x - 0.17, 1.33, z - 0.13, 0.25, 0.23, 0.014, '#85a9b5');
+  p.part(x + 0.12, 1.35, z - 0.13, 0.25, 0.035, 0.014, '#91bdc3');
+  p.part(x, 0.865, z + 0.19, 0.48, 0.042, 0.19, '#3e4e58');
+  p.part(x + 0.33, 0.87, z + 0.18, 0.12, 0.066, 0.16, '#435762', ball);
+  const towerX = x + width * 0.29;
+  p.part(towerX, 0.31, z - 0.06, 0.25, 0.54, 0.42, '#313e47');
+  p.part(towerX, 0.47, z + 0.154, 0.075, 0.024, 0.012, '#7dbdb3');
+  p.part(x - width * 0.18, 0.39, z + 0.27, 0.43, 0.12, 0.32, '#3c5664');
+  p.part(x - width * 0.18, 0.65, z + 0.43, 0.43, 0.5, 0.08, '#577383');
+}
+
+function equippedHospitalBed(p, x, z, width) {
+  equipmentBase(p, x, z, width, '#b0c9c4');
+  p.part(x, 0.94, z, width, 0.21, 0.85, '#e1e9e2');
+  p.part(x - width * 0.27, 1.09, z, width * 0.31, 0.12, 0.65, '#f3eadc');
+  p.part(x + width * 0.16, 1.07, z, width * 0.55, 0.08, 0.82, '#73abae');
+  const head = x - width * 0.39;
+  p.part(head, 1.08, z, 0.09, 0.64, 0.84, '#b0c9c4');
+  const monitor = head + 0.11;
+  p.part(monitor, 1.35, z + 0.26, 0.06, 0.34, 0.09, '#96b5bc');
+  equipmentDisplay(p, monitor, 1.67, z + 0.25, 0.39, 0.34, '#d1dedc', '#294a55');
+  p.part(monitor, 1.69, z + 0.31, 0.22, 0.026, 0.014, '#92d9ae');
+  p.part(monitor, 1.72, z + 0.31, 0.025, 0.092, 0.014, '#92d9ae');
+  const infusion = x + width * 0.28;
+  p.part(infusion, 1.03, z - 0.36, 0.055, 2.06, 0.055, '#96b5bc', tube);
+  p.part(infusion, 2.02, z - 0.36, 0.25, 0.043, 0.052, '#96b5bc');
+  p.part(infusion - 0.106, 1.85, z - 0.36, 0.14, 0.28, 0.105, '#c5e0dc');
+  p.part(infusion - 0.106, 1.82, z - 0.296, 0.09, 0.062, 0.014, '#77adb1');
+}
+
+function laboratoryBench(p, x, z, width) {
+  equipmentBase(p, x, z, width, '#bdc8b7');
+  p.part(x + width * 0.29, 0.36, z - 0.01, width * 0.32, 0.63, 0.68, '#5b7a76');
+  p.part(x + width * 0.29, 0.54, z + 0.34, width * 0.23, 0.045, 0.03, '#a7b3a5');
+  const optics = x - width * 0.24;
+  p.part(optics, 0.89, z + 0.05, 0.32, 0.1, 0.39, '#75a9a0');
+  p.part(optics, 1.07, z - 0.08, 0.14, 0.29, 0.12, '#425c61');
+  p.part(optics, 1.08, z + 0.05, 0.24, 0.065, 0.19, '#425c61');
+  p.part(optics, 1.23, z + 0.005, 0.115, 0.29, 0.115, '#dbe2d5', tube, 1, 0, -0.46);
+  p.part(optics, 1.35, z - 0.06, 0.145, 0.065, 0.145, '#354a50', tube);
+  const rack = x + width * 0.25;
+  p.part(rack, 0.887, z + 0.17, 0.34, 0.085, 0.18, '#786957');
+  for (const [offset, color] of [[-0.11, '#a2d4c3'], [0, '#d8a969'], [0.11, '#72b0b4']])
+    p.part(rack + offset, 1.01, z + 0.17, 0.067, 0.24, 0.067, color, tube);
+  p.part(rack, 1.01, z - 0.19, 0.33, 0.33, 0.29, '#d3dccd');
+  p.part(rack, 1.04, z - 0.039, 0.15, 0.09, 0.014, '#578a83');
+}
+
+function pottedPlant(p, x, z) {
+  p.part(x, 0.28, z, 0.57, 0.55, 0.57, '#b0876b', tube);
+  p.part(x, 0.8, z, 0.105, 1, 0.1, '#6b6346');
+  for (let j = 0; j < 5; j++)
+    p.part(x + Math.cos(j * 2.4) * 0.23, 1.03 + j * 0.12, z + Math.sin(j * 2.4) * 0.23,
+      0.38, 0.48, 0.34, j % 2 ? '#50795a' : '#6d8957', ball);
+}
+
+function drawFixture(p, tile, x, z, paired) {
+  const width = paired ? 1.85 : 0.9, center = paired ? x + 0.5 : x;
+  switch (tile) {
+    case equipmentTile.desk: officeWorkstation(p, center, z, width); break;
+    case equipmentTile.bed: equippedHospitalBed(p, center, z, width); break;
+    case equipmentTile.labBench: laboratoryBench(p, center, z, width); break;
+    case equipmentTile.crate:
+      p.part(x, 0.53, z, 0.9, 1.02, 0.92, '#939281');
+      p.part(x, 0.62, z, 0.95, 0.08, 0.96, '#696f68');
+      break;
+    case equipmentTile.plant: pottedPlant(p, x, z); break;
   }
 }
 // Один и тот же разрез показывает исходящий марш и марш в проёме нижней плиты.
@@ -640,7 +746,7 @@ function staircase(p, b, well, base) {
   if (base === 0) p.part(x + 1, b.floorHeight - 0.16, entry, 1.97, 0.32, 1.0, tread);
 }
 function stairOpening(p, b, well, f) {
-  const [x, entry, dir] = well,
+  const [x, entry, dir, first, last] = well,
     z = (d) => entry + dir * d,
     end = b.stairRun + 1.5,
     metal = '#53676a';
@@ -652,11 +758,11 @@ function stairOpening(p, b, well, f) {
   }
   p.part(x, 1.48, z(end), 5, 0.085, 0.085, metal);
   for (const lane of [-2.5, 0, 2.5]) p.part(x + lane, 0.76, z(end), 0.08, 1.5, 0.08, metal);
-  if (f > 0) staircase(p, b, well, -b.floorHeight);
-  if (f < b.floors - 1) staircase(p, b, well, 0);
+  if (f > first) staircase(p, b, well, b.levels[f - 1].height - b.levels[f].height);
+  if (f < last) staircase(p, b, well, 0);
   // На крайних этажах одна из дорожек заканчивается, проём закрыт перилами.
-  if (f === 0 || f === b.floors - 1) {
-    const lane = f === 0 ? 1 : -1;
+  if (f === first || f === last) {
+    const lane = f === first ? 1 : -1;
     p.part(x + lane, 1.48, z(0.5), 2, 0.09, 0.09, metal);
     for (const offset of [-0.96, 0.96]) p.part(x + lane + offset, 0.75, z(0.5), 0.09, 1.5, 0.09, metal);
   }
@@ -666,13 +772,16 @@ function floorModel(b, f) {
     w = b.width,
     h = b.height,
     base = f * w * h;
-  for (const well of b.wells) stairOpening(p, b, well, f);
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
+  const { left, top, right, bottom, role } = b.levels[f];
+  const roof = role === FloorRole.Roof;
+  for (const well of b.wells)
+    if (f >= well[3] && f <= well[4]) stairOpening(p, b, well, f);
+  for (let y = top; y < bottom; y++)
+    for (let x = left; x < right; x++) {
       let idx = base + y * w + x,
         t = b.tiles[idx],
-        outer = x === 0 || y === 0 || x === w - 1 || y === h - 1;
-      if (t === 15 || t === 16) continue;
+        outer = x === left || y === top || x === right - 1 || y === bottom - 1;
+      if (t === 15 || t === 16 || t === 17) continue;
       const corridor = Math.abs(y - Math.floor(h / 2)) < 3;
       const floorColors =
         b.map === 1
@@ -682,9 +791,15 @@ function floorModel(b, f) {
             : x < w / 3
               ? ['#bca48c', '#c3ab93']
               : ['#bfb7ae', '#c8bfb4'];
-      const tileColor = t === 9 ? '#90b688' : t === 10 ? '#c6af71' : floorColors[(x + y) % 2];
+      const tileColor = t === 10 ? '#9a875e' : t === 18 ? '#52616c' : roof ? '#89949d' : floorColors[(x + y) % 2];
       p.part(x, -0.21, y, 0.995, 0.42, 0.995, tileColor);
       if (t === 1 || t === 2) {
+        if (roof && outer) {
+          p.part(x, 0.22, y, 1, 0.44, 1, '#57616c');
+          p.part(x, 0.83, y, 0.99, 0.075, 0.99, '#c7ccd0');
+          if ((x + y) % 3 === 0) p.part(x, 0.62, y, 0.08, 0.45, 0.08, '#566371');
+          continue;
+        }
         let front = x === w - 1 || y === h - 1,
           height = outer ? (front ? 0.85 : 2.1) : 1.9;
         let wallColor = b.map === 1 ? '#777e79' : outer ? '#b8bdbe' : '#c6bdb2';
@@ -697,9 +812,10 @@ function floorModel(b, f) {
           p.part(x, height + 0.025, y, 1.005, 0.06, 1.005, '#e1d8c8');
           p.part(x, 0.15, y, 1.02, 0.23, 1.02, '#8f8980');
         }
-      } else if (t >= 3 && t <= 6) {
-        if ((t === 3 || t === 4) && x > 0 && b.tiles[idx - 1] === t) continue;
-        furnishing(p, t, x, y, b.tiles[idx + 1] === t);
+      } else if ((t >= equipmentTile.desk && t <= equipmentTile.plant) || t === equipmentTile.labBench) {
+        const canPair = t === equipmentTile.desk || t === equipmentTile.bed || t === equipmentTile.labBench;
+        if (canPair && x > left && b.tiles[idx - 1] === t) continue;
+        drawFixture(p, t, x, y, canPair && x + 1 < right && b.tiles[idx + 1] === t);
       } else if (t === 12) {
         p.part(x, 0.36, y, 0.99, 0.63, 0.87, '#a38267');
         p.part(x, 0.82, y - 0.33, 0.99, 0.63, 0.23, '#b19175');
@@ -716,11 +832,6 @@ function floorModel(b, f) {
         p.part(x, 1.94, y + 0.52, 0.35, 0.1, 0.04, '#c7ebac');
       } else if (t === 8) {
         for (const offset of [-0.25, 0, 0.25]) p.part(x + offset, 0.02, y, 0.09, 0.04, 0.86, '#e1bd6e');
-      } else if (t === 9 || t === 11) {
-        p.part(x, 1.32, y - 0.36, 0.09, 2.64, 0.09, '#666d61');
-        p.part(x, 2.4, y - 0.36, 1.08, 0.52, 0.13, '#228650');
-        p.part(x, 2.4, y - 0.28, 0.57, 0.08, 0.03, '#e8f5d6');
-        p.part(x - 0.18, 2.47, y - 0.28, 0.085, 0.19, 0.03, '#e8f5d6');
       } else if (t === 7) {
         for (let s of [-1, 1]) p.part(x + s * 0.46, 0.9, y, 0.06, 1.8, 0.22, '#977e64');
         p.part(x, 1.78, y, 1, 0.13, 0.22, '#aa8c70');
@@ -728,12 +839,12 @@ function floorModel(b, f) {
     }
   return p.finish();
 }
-const signFace = new T.PlaneGeometry(1.02, 0.3);
-const signMaterials = new Map();
-const unlitSign = new T.MeshBasicMaterial({ color: '#283134' });
+const boardFace = new T.PlaneGeometry(1.02, 0.3);
+const unlitBoard = new T.MeshBasicMaterial({ color: '#283134' });
+let illuminatedBoard;
 
-function illuminatedSign(text) {
-  if (signMaterials.has(text)) return signMaterials.get(text);
+function exitBoardMaterial() {
+  if (illuminatedBoard) return illuminatedBoard;
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 76;
@@ -747,38 +858,67 @@ function illuminatedSign(text) {
   ctx.font = 'bold 34px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, 128, 40);
+  ctx.fillText('ВЫХОД', 128, 40);
   const texture = new T.CanvasTexture(canvas);
   texture.colorSpace = T.SRGBColorSpace;
-  const mat = new T.MeshBasicMaterial({ map: texture, toneMapped: false });
-  signMaterials.set(text, mat);
-  return mat;
+  illuminatedBoard = new T.MeshBasicMaterial({ map: texture, toneMapped: false });
+  return illuminatedBoard;
 }
 
-function buildSigns(layout, floor, deck) {
-  const signs = new Map();
+function buildExitBoards(layout, floor, deck) {
+  const boards = new Map();
   const area = layout.width * layout.height;
   const brackets = new Parts();
-  for (const [index, direction] of layout.signs) {
+  for (const index of layout.exitBoards) {
     if (Math.floor(index / area) !== floor) continue;
     const x = index % layout.width, z = Math.floor((index % area) / layout.width);
-    const y = 2.45;
-    brackets.part(x, y, z, 1.08, 0.34, 0.13, '#243137');
-    for (const offset of [-0.36, 0.36])
-      brackets.part(x + offset, y + 0.25, z, 0.045, 0.2, 0.045, '#3e474b');
-    const faces = [0, 1].map((side) => {
-      const arrow = (side === 0 ? ['→', '↓', '←', '↑'] : ['←', '↑', '→', '↓'])[direction];
-      const board = illuminatedSign(arrow ? 'ВЫХОД ' + arrow : layout.tiles[index] === 10 ? 'ПЛОЩАДКА' : 'ВЫХОД');
-      const face = new T.Mesh(signFace, board);
-      face.position.set(x, y, z + (side === 0 ? 0.071 : -0.071));
-      face.rotation.y = side * Math.PI;
+    const { left, right } = layout.levels[floor];
+    const sideWall = x === left || x === right - 1;
+    const y = 2.2;
+    brackets.part(x, y, z, sideWall ? 0.13 : 1.08, 0.34, sideWall ? 1.08 : 0.13, '#243137');
+    const faces = [-1, 1].map((side) => {
+      const face = new T.Mesh(boardFace, exitBoardMaterial());
+      const offset = side * 0.071;
+      face.position.set(x + (sideWall ? offset : 0), y, z + (sideWall ? 0 : offset));
+      face.rotation.y = (sideWall ? Math.PI / 2 : 0) + (side < 0 ? Math.PI : 0);
       deck.add(face);
-      return { face, board };
+      return face;
     });
-    signs.set(index, faces);
+    boards.set(index, faces);
   }
   deck.add(brackets.finish());
-  return signs;
+  return boards;
+}
+
+function findHelipad(b, floor) {
+  if (floor < 0) return null;
+  const start = floor * b.width * b.height;
+  let left = b.width, top = b.height, right = -1, bottom = -1;
+  for (let z = 0; z < b.height; ++z)
+    for (let x = 0; x < b.width; ++x)
+      if (b.tiles[start + z * b.width + x] === 18) {
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, z);
+        bottom = Math.max(bottom, z);
+      }
+  if (right < 0) return null;
+  return { x: (left + right) / 2, z: (top + bottom) / 2, width: right - left + 1, depth: bottom - top + 1 };
+}
+
+function addRoofHelicopter(deck, helipad) {
+  if (!helipad) return null;
+  const { x, z, width, depth } = helipad;
+  const heli = helicopter(), paint = new Parts();
+  heli.position.set(x, 0, z);
+  heli.scale.setScalar(Math.min(width, depth) * 0.28);
+  padPaint(paint, x, z, depth * 0.63);
+  for (const side of [-1, 1]) {
+    paint.part(x, 0.032, z + side * (depth / 2 - 0.27), width - 0.4, 0.032, 0.19, '#fff1b4');
+    paint.part(x + side * (width / 2 - 0.27), 0.032, z, 0.19, 0.032, depth - 0.4, '#fff1b4');
+  }
+  deck.add(heli, paint.finish());
+  return heli;
 }
 
 function lines(data, color, opacity) {
@@ -846,6 +986,7 @@ export class Scenery {
   }
   reset(b) {
     this.b = b;
+    this.floor = 0;
     this.helicopterProgress = 0;
     this.clearActors();
     this.clearOverlay();
@@ -867,7 +1008,10 @@ export class Scenery {
     site.position.set((b.width - 1) / 2, underground ? 0 : -1.35, (b.height - 1) / 2);
     this.stack.add(site);
     this.terrain = underground ? site.userData : null;
-    this.buildingModel = overview(b);
+    this.roofFloor = b.levels.findIndex(({ role }) => role === FloorRole.Roof);
+    const helipad = findHelipad(b, this.roofFloor);
+    this.buildingModel = overview(b, helipad);
+    this.overviewHelipad = this.buildingModel.userData.levels[this.roofFloor]?.userData.helipad;
     this.chopper = helicopter();
     this.chopper.visible = false;
     this.side.scene.add(this.district, this.buildingModel, this.chopper);
@@ -877,48 +1021,36 @@ export class Scenery {
     this.exterior.position.set((b.width - 1) / 2, 0, (b.height - 1) / 2);
     this.stack.add(this.exterior);
     const plinth = new Parts();
-    plinth.part(0, -0.86, 0, b.width + 3, 0.9, b.height + 3, '#838c92');
+    if (!underground) plinth.part(0, -0.86, 0, b.width + 3, 0.9, b.height + 3, '#838c92');
     this.exterior.add(plinth.finish());
-    const area = b.width * b.height;
     this.roofHelicopter = null;
     this.levels = Array.from({ length: b.floors }, (_, f) => {
       const deck = floorModel(b, f),
-        shell = b.map === 2 ? tower(b, f) : underground ? new T.Group() : facade(b, f);
-      deck.position.y = f * b.floorHeight;
+        shell = f === this.roofFloor || underground ? new T.Group() : b.map === 2 ? tower(b, f) : facade(b, f);
+      deck.position.y = b.levels[f].height;
       this.stack.add(deck);
       if (b.map === 2) this.exterior.add(shell);
       else {
         shell.position.y = deck.position.y;
         this.stack.add(shell);
       }
-      const pads = b.tiles.slice(f * area, (f + 1) * area).flatMap((t, i) => (t === 10 ? [i] : []));
-      if (pads.length) {
-        const heli = (this.roofHelicopter = helicopter());
-        heli.scale.setScalar(1.65);
-        heli.position.x = pads.reduce((sum, i) => sum + (i % b.width), 0) / pads.length;
-        heli.position.z = pads.reduce((sum, i) => sum + Math.floor(i / b.width), 0) / pads.length;
-        const paint = new Parts(),
-          { x, z } = heli.position;
-        for (const side of [-1, 1]) paint.part(x + side * 0.54, 0.06, z, 0.27, 0.04, 2.2, '#fff1b4');
-        paint.part(x, 0.06, z, 1.1, 0.04, 0.25, '#fff1b4');
-        deck.add(heli, paint.finish());
-      }
-      return { deck, shell, signs: buildSigns(b, f, deck) };
+      if (f === this.roofFloor) this.roofHelicopter = addRoofHelicopter(deck, helipad);
+      return { deck, shell, exitBoards: buildExitBoards(b, f, deck) };
     });
-    this.side.camera.position.set(13, b.floors * 0.7 + 6, 18);
-    this.side.camera.lookAt(0, b.floors * 0.63, 0);
+    if (this.overviewHelipad)
+      this.chopper.scale.setScalar(this.roofHelicopter.scale.y * this.overviewHelipad.scale);
+    const mid = (overviewY(b, 0) + overviewY(b, b.floors - 1)) / 2;
+    this.side.camera.position.set(13, mid + (underground ? 6 : 8), 18);
+    this.side.camera.lookAt(0, mid, 0);
     this.resize();
   }
   selectFloor(level) {
     this.floor = level;
     this.redraw = this.redrawSide = true;
     this.wellFocus = 0;
-    this.stack.position.y = -level * this.b.floorHeight;
-    if (this.terrain) {
-      const { cut, surface } = this.terrain;
-      cut.position.y = level * this.b.floorHeight - 0.38;
-      cut.scale.y = surface.position.y - cut.position.y;
-    }
+    const floor = this.b.levels[level];
+    this.stack.position.y = -floor.height;
+    if (this.terrain) positionBunkerSection(this.terrain, this.b, floor);
     // Приводим оболочку к локальным осям выбранной плиты. Координаты
     // лестниц, маршрутов и агентов остаются в системе отсчёта этажа.
     this.exterior.rotation.y = this.b.map === 2 ? -level * twist : 0;
@@ -934,13 +1066,14 @@ export class Scenery {
     this.frameBuilding();
   }
   frameBuilding() {
-    const cx = (this.b.width - 1) / 2,
-      cz = (this.b.height - 1) / 2;
-    this.controls.target.set(cx - 6, -this.floor * this.b.floorHeight * 0.43, cz - 2.6);
-    if (this.terrain) this.controls.target.y = this.terrain.cut.scale.y * 0.52;
+    const { left, top, right, bottom, height, role } = this.b.levels[this.floor];
+    const hut = role === FloorRole.Entrance;
+    const cx = (left + right - 1) / 2, cz = (top + bottom - 1) / 2;
+    this.controls.target.set(cx, this.terrain ? 0 : -height * 0.27, cz);
     this.main.camera.position
       .copy(this.controls.target)
-      .add(this.terrain ? new T.Vector3(-63, 233, 140) : new T.Vector3(-67, 121, 155));
+      .add(hut ? new T.Vector3(-22, 52, 29)
+        : this.terrain ? new T.Vector3(-46, 233, 99) : new T.Vector3(-67, 121, 155));
     this.main.camera.zoom = 1;
     this.controls.update();
     this.resize();
@@ -965,7 +1098,8 @@ export class Scenery {
     return (f * this.b.height + z) * this.b.width + x;
   }
   surface(pt) {
-    return (pt[2] - this.floor + this.b.rises[this.cellIndex(pt)] / this.b.risers) * this.b.floorHeight;
+    return this.b.levels[pt[2]].height - this.b.levels[this.floor].height +
+      this.b.rises[this.cellIndex(pt)] / this.b.risers * this.b.floorHeight;
   }
   onCut(pt) {
     return pt[2] === this.floor || (pt[2] === this.floor - 1 && this.b.tiles[this.cellIndex(pt)] === 16);
@@ -974,7 +1108,9 @@ export class Scenery {
     return (this.onCut(a) && this.onCut(b)) || (a[2] !== b[2] && Math.min(a[2], b[2]) === this.floor);
   }
   focusStair() {
-    const [x, y, dir] = this.b.wells[this.wellFocus++ % this.b.wells.length];
+    const wells = this.b.wells.filter((well) => this.floor >= well[3] && this.floor <= well[4]);
+    if (!wells.length) return;
+    const [x, y, dir] = wells[this.wellFocus++ % wells.length];
     const center = new T.Vector3(x, 1.7, y + (dir * (this.b.stairRun + 1)) / 2);
     this.main.camera.position.copy(center).add(new T.Vector3(-15, 19, -dir * 24));
     this.controls.target.copy(center);
@@ -986,10 +1122,10 @@ export class Scenery {
     if (!this.b) return;
     this.redraw = this.redrawSide = true;
     const aspect = this.main.host.clientWidth / Math.max(1, this.main.host.clientHeight);
-    const width = this.b.width * 0.93 + this.b.height * 0.38;
-    const fullHeight =
-      this.b.height * 0.56 + this.b.width * 0.24 + (this.floor || 0) * this.b.floorHeight * 0.83 + 5;
-    const height = this.terrain ? 99 + this.terrain.cut.scale.y * 0.35 : fullHeight;
+    const { left, top, right, bottom, role, height: elevation } = this.b.levels[this.floor ?? 0];
+    const width = (right - left) * 0.93 + (bottom - top) * 0.38;
+    const fullHeight = (bottom - top) * 0.64 + (right - left) * 0.26 + 5;
+    const height = fullHeight + (this.terrain ? role === FloorRole.Entrance ? 12 : 20 : elevation * 0.66);
     fit(this.main, Math.max(height, (width * 1.1) / aspect) * 1.13);
     const sideAspect = this.side.host.clientWidth / Math.max(1, this.side.host.clientHeight);
     fit(this.side, Math.max(this.b.floors * 1.35 + 4.3, 9.4 / sideAspect) * 1.13);
@@ -1047,14 +1183,15 @@ export class Scenery {
       parts.part(target[0], this.surface(target) + 0.52, target[1], 0.56, 0.56, 0.56, '#ffd083', ball);
   }
   addHazardLayers(parts, snapshot) {
-    const signs = this.levels[this.floor].signs;
-    for (const faces of signs.values())
-      for (const { face, board } of faces) face.material = board;
-    for (const [x, z, floor, type, smoke, signOff] of snapshot.hazards) {
-      if (floor !== this.floor) continue;
-      const at = [x, z, floor], y = this.surface(at);
-      if (signOff)
-        for (const { face } of signs.get(this.cellIndex(at)) || []) face.material = unlitSign;
+    const boards = this.levels[this.floor].exitBoards;
+    for (const faces of boards.values())
+      for (const face of faces) face.material = exitBoardMaterial();
+    for (const [x, z, floor, type, smoke, exitBoardOff] of snapshot.hazards) {
+      const at = [x, z, floor];
+      if (!this.onCut(at)) continue;
+      const y = this.surface(at);
+      if (exitBoardOff)
+        for (const face of boards.get(this.cellIndex(at)) || []) face.material = unlitBoard;
       if (type === 1) parts.part(x, y + 0.8, z, 1, 1.6, 0.42, '#ba6149');
       if (type === 2) parts.part(x, y + 0.89, z, 0.65, 1.55, 0.65, '#f78835', ball);
       if (type === 4) parts.part(x, y + 0.38, z, 0.83, 0.76, 0.83, '#9a6249');
@@ -1158,7 +1295,7 @@ export class Scenery {
       }
       actor ??= this.createActor(id, model, detailed, x, z);
       actor.start.copy(actor.root.position);
-      actor.dest.set(x, (elevation - this.floor) * this.b.floorHeight, z);
+      actor.dest.set(x, elevation - this.b.levels[this.floor].height, z);
       if (teleport) actor.start.copy(actor.dest);
       actor.root.rotation.y = [Math.PI / 2, 0, -Math.PI / 2, Math.PI][heading];
       this.animateActor(actor, state, moving, speed, snapshot.alarm);
@@ -1173,16 +1310,17 @@ export class Scenery {
   updateHelicopter(landed) {
     if (landed || this.helicopterProgress > 0) this.redrawSide = true;
     this.helicopterProgress = landed ? Math.min(1, this.helicopterProgress + 0.16) : Math.max(0, this.helicopterProgress - 0.12);
-    this.chopper.visible = this.b.map === 2 && this.helicopterProgress > 0;
+    const altitude = 1 - this.helicopterProgress;
+    this.chopper.visible = Boolean(this.overviewHelipad) && this.helicopterProgress > 0;
     if (this.roofHelicopter) {
       this.roofHelicopter.visible = this.chopper.visible;
-      this.roofHelicopter.position.y = 0.28 + (1 - this.helicopterProgress) * 7;
+      this.roofHelicopter.position.y = this.roofHelicopter.scale.y * 0.115 + altitude * 12;
     }
-    this.chopper.position.set(
-      (1 - this.helicopterProgress) * 4,
-      this.b.floors * 1.35 + 0.24 + (1 - this.helicopterProgress) * 1.8,
-      0,
-    );
+    if (this.chopper.visible) {
+      this.chopper.position.copy(this.overviewHelipad.center);
+      this.chopper.position.x += altitude * 2;
+      this.chopper.position.y += this.chopper.scale.y * 0.115 + altitude * 1.8;
+    }
   }
   draw(alpha, delta) {
     this.controls.update();

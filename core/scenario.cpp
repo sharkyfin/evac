@@ -22,7 +22,7 @@ Result<Scenario> Scenario::assemble(const Building& b, Config c, const DynamicAr
     Scenario scenario(b, c);
     DynamicArray<VertexId> places;
     for (int i = 0; i < b.graph().VertexCount(); ++i)
-        if (b.tile(VertexId(i)) == Tile::Floor)
+        if (b.tile(VertexId(i)) == Tile::Floor && b.floor(b.point(VertexId(i)).floor).supportsPopulation())
             if (auto s = places.Append(VertexId(i)); !s) return std::unexpected(s.error());
     if (places.GetSize() < c.people)
         return Fail(ErrorCode::InvalidArgument, "Недостаточно мест для спавна.");
@@ -30,9 +30,48 @@ Result<Scenario> Scenario::assemble(const Building& b, Config c, const DynamicAr
     // События выбираются до перестановки мест, независимо от размера группы.
     if (auto s = scenario.generateEvents(places); !s) return std::unexpected(s.error());
     if (auto s = scenario.generatePopulation(places); !s) return std::unexpected(s.error());
+    if (auto s = scenario.prepareArrivals(); !s) return std::unexpected(s.error());
     for (int i = 0; i < manual.GetSize(); ++i)
         if (auto s = scenario.script.add(b, 0, manual[i]); !s) return std::unexpected(s.error());
     return scenario;
+}
+
+Status Scenario::prepareArrivals() {
+    bool hasVisitors = false;
+    for (int i = 0; i < roster.GetSize(); ++i)
+        hasVisitors |= roster[i].traits.familiarity == Familiarity::Visitor;
+    if (!hasVisitors) return {};
+    auto arrivals = PrepareBfs(building.graph().VertexCount());
+    if (!arrivals) return std::unexpected(arrivals.error());
+    int entrances = 0;
+    for (int i = 0; i < building.cells().GetSize(); ++i) {
+        const auto& cell = building.cells()[i];
+        if (!cell.exitBoard) continue;
+        arrivals->order[entrances++] = cell.vertex;
+        arrivals->visited[cell.vertex.Index()] = true;
+    }
+    if (auto traced = TraverseBreadthFirst(building.graph(), *arrivals, entrances); !traced) return traced;
+    arrivalRoutes = Move(arrivals->predecessor);
+    return {};
+}
+
+Status Scenario::recallArrival(Agent& agent) const {
+    if (agent.traits.familiarity != Familiarity::Visitor || arrivalRoutes.IsEmpty()) return {};
+    const auto roll = deterministicRoll(config.seed ^ 0x3d7ab91u, 0, int(agent.id));
+    auto atEntrance = [&](VertexId v) { return building.cell(building.point(v)).exitBoard; };
+    // Воспоминание — непрерывный фрагмент фактически пройденного пути.
+    // Бюджет зависит от человека и одинаков в A/B.
+    constexpr int minRememberedSteps = 18, extraRememberedSteps = 70;
+    const int steps = minRememberedSteps + int((roll >> 8) % extraRememberedSteps);
+    auto cursor = agent.motion.at;
+    for (int i = 0; i < steps && !atEntrance(cursor); ++i) {
+        const auto& previous = arrivalRoutes[cursor.Index()];
+        if (auto noted = agent.knowledge.rememberArrival(previous.vertex); !noted) return noted;
+        if (auto learned = agent.knowledge.learn(previous.edge); !learned) return learned;
+        cursor = previous.vertex;
+    }
+    if (atEntrance(cursor)) return agent.knowledge.recognizeExit(cursor);
+    return {};
 }
 
 Status Scenario::generateEvents(const DynamicArray<VertexId>& places) {
@@ -48,7 +87,7 @@ Status Scenario::generateEvents(const DynamicArray<VertexId>& places) {
         {EventType::RestrictZone, EventType::RestrictZone},
         {EventType::CloseStairs, EventType::OpenStairs},
         {EventType::AddObstacle, EventType::RemoveObstacle},
-        {EventType::DisableSign, EventType::EnableSign},
+        {EventType::DisableExitBoard, EventType::EnableExitBoard},
         {EventType::CloseExit, EventType::OpenExit},
     };
     constexpr int typeCount = sizeof(types) / sizeof(types[0]);

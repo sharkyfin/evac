@@ -2,6 +2,7 @@
 #include "algorithms/Traversal.hpp"
 #include "GraphRandom.hpp"
 #include <climits>
+#include <cmath>
 #include <new>
 
 namespace evac {
@@ -40,8 +41,10 @@ Result<Building> materialize(const Layout& layout) {
     if (!cells) return std::unexpected(cells.error());
     auto wells = layout.wells.Clone();
     if (!wells) return std::unexpected(wells.error());
+    auto levels = layout.levels.Clone();
+    if (!levels) return std::unexpected(levels.error());
     return Building::build({layout.map, layout.width, layout.height, layout.floors,
-                            Move(*cells), Move(*wells)}, false);
+                            Move(*cells), Move(*wells), Move(*levels)});
 }
 namespace {
 Status validateLayoutDimensions(const Layout& layout) {
@@ -56,18 +59,19 @@ Status validateLayoutDimensions(const Layout& layout) {
 Status resetCellTopology(Layout& layout) {
     for (int i = 0; i < layout.cells.GetSize(); ++i) {
         auto& cell = layout.cells[i];
-        if (cell.tile < Tile::Floor || cell.tile > Tile::Flight ||
+        if (cell.tile < Tile::Floor || cell.tile > Tile::LabBench ||
             (cell.tile > Tile::Pad && cell.tile < Tile::Sofa) ||
-            cell.sign < -1 || cell.sign > 4 || (cell.sign >= 0 && solid(cell.tile)) ||
             (cell.tile == Tile::Flight ? (cell.rise <= 0 || cell.rise >= Stairwell::risers) : cell.rise != 0))
             return Fail(ErrorCode::InvalidTopology, "Некорректная геометрия клетки.");
+        cell.exitBoard = false;
         cell.vertex = VertexId(-1);
         cell.passage = PassageId(-1);
     }
     return {};
 }
 
-Result<VertexId> indexFloorCells(Layout& layout, const Building& building, GridGraph& graph, int& exitCount) {
+Result<VertexId> indexFloorCells(Layout& layout, const Building& building, GridGraph& graph,
+                                 int& exitCount, bool& landingPad) {
     VertexId groundExit{-1};
     for (int f = 0; f < layout.floors; ++f)
         for (int y = 0; y < layout.height; ++y)
@@ -80,6 +84,7 @@ Result<VertexId> indexFloorCells(Layout& layout, const Building& building, GridG
                 if (!id)
                     return std::unexpected(id.error());
                 cell.vertex = *id;
+                landingPad |= cell.tile == Tile::Pad;
                 exitCount += cell.tile == Tile::Exit || cell.tile == Tile::Pad;
                 if (cell.tile == Tile::Exit)
                     groundExit = *id;
@@ -124,11 +129,12 @@ Status connectStairFlight(Layout& layout, const Building& building, GridGraph& g
 Status connectStairwells(Layout& layout, const Building& building, GridGraph& graph, DynamicArray<FloorId>& passages) {
     for (int i = 0; i < layout.wells.GetSize(); ++i) {
         const auto& well = layout.wells[i];
-        if ((well.direction != 1 && well.direction != -1) || layout.floors < 2 ||
+        if ((well.direction != 1 && well.direction != -1) ||
+            well.firstFloor < 0 || well.lastFloor <= well.firstFloor || well.lastFloor >= layout.floors ||
             well.x < 1 || well.x >= layout.width - 1 || well.y < 0 || well.y >= layout.height ||
             (well.direction < 0 ? well.y : layout.height - 1 - well.y) < well.run + 1)
             return Fail(ErrorCode::InvalidTopology, "Шахта лестницы выходит за границы здания.");
-        for (int floor = 0; floor + 1 < layout.floors; ++floor)
+        for (int floor = well.firstFloor; floor < well.lastFloor; ++floor)
             if (auto result = connectStairFlight(layout, building, graph, passages, well, floor); !result)
                 return result;
     }
@@ -166,42 +172,52 @@ Status validateGroundExitReachability(const GridGraph& graph, VertexId exit) {
     return {};
 }
 
-bool isSignedJunction(const Building& building, Point point) {
-    // Только узлы, где центральные галереи пересекают поперечные проходы.
-    const int center = building.height() / 2;
-    const bool across = point.x == building.width() / 4 || point.x == 3 * building.width() / 4;
-    return across && (point.y == center || point.y == center / 2 || point.y == center + center / 2);
-}
-
-Status addExitSigns(Layout& layout, const Building& building) {
-    auto tree = PrepareBfs(building.graph().VertexCount());
-    if (!tree) return std::unexpected(tree.error());
-    int seeds = 0;
-    for (int i = 0; i < layout.cells.GetSize(); ++i) {
-        auto& cell = layout.cells[i];
-        if (cell.tile == Tile::Exit) cell.sign = 4;
-        if (cell.tile == Tile::Pad) {
-            const Point at = building.point(cell.vertex);
-            if (at.x == layout.width / 2 && at.y == layout.height / 2) cell.sign = 4;
-        }
-        if (cell.tile != Tile::Exit) continue;
-        tree->visited[cell.vertex.Index()] = true;
-        tree->order[seeds++] = cell.vertex;
+Status prepareFloors(Layout& layout) {
+    if (layout.levels.IsEmpty()) {
+        if (auto sized = layout.levels.Resize(layout.floors); !sized) return sized;
+        for (int i = 0; i < layout.floors; ++i)
+            layout.levels[i] = {i + 1, i * Stairwell::floorHeight};
     }
-    int count = seeds;
-    if (auto result = TraverseBreadthFirst(building.graph(), *tree, count); !result) return result;
-    for (int i = seeds; i < count; ++i) {
-        const VertexId vertex = tree->order[i];
-        const Point at = building.point(vertex);
-        auto& cell = layout.cells[layout.index(at)];
-        if (cell.sign >= 0 || cell.tile == Tile::Flight) continue;
-        if (cell.tile == Tile::Door && at.x > 0 && building.cell({at.x - 1, at.y, at.floor}).tile == Tile::Door)
-            continue; // Одна табличка на двустворчатый проём.
-        if (cell.tile != Tile::Door && cell.tile != Tile::Stair && !isSignedJunction(building, at)) continue;
-        const Point next = building.point(tree->predecessor[vertex.Index()].vertex);
-        cell.sign = directionTo(at, next);
+    if (layout.levels.GetSize() != layout.floors)
+        return Fail(ErrorCode::InvalidTopology, "Нет описания этажа.");
+    for (int i = 0; i < layout.floors; ++i) {
+        auto& floor = layout.levels[i];
+        if (!std::isfinite(floor.height) || floor.role < FloorRole::Interior || floor.role > FloorRole::Roof)
+            return Fail(ErrorCode::InvalidTopology, "Некорректное описание этажа.");
+        if (i > 0 && (floor.number <= layout.levels[i - 1].number ||
+                       floor.height != layout.levels[i - 1].height + Stairwell::floorHeight))
+            return Fail(ErrorCode::InvalidTopology, "Несогласованные уровни лестниц.");
+        floor.left = layout.width;
+        floor.top = layout.height;
+        floor.right = floor.bottom = 0;
+        for (int y = 0; y < layout.height; ++y)
+            for (int x = 0; x < layout.width; ++x) {
+                if (layout.cells[layout.index({x, y, i})].tile == Tile::Void) continue;
+                if (x < floor.left) floor.left = x;
+                if (y < floor.top) floor.top = y;
+                if (x >= floor.right) floor.right = x + 1;
+                if (y >= floor.bottom) floor.bottom = y + 1;
+            }
+        if (floor.right <= floor.left || floor.bottom <= floor.top)
+            return Fail(ErrorCode::InvalidTopology, "Пустой уровень здания.");
     }
     return {};
+}
+
+void markExitBoards(Layout& layout) {
+    auto isExit = [&](Point p) {
+        return layout.inside(p) && layout.cells[layout.index(p)].tile == Tile::Exit;
+    };
+    for (int f = 0; f < layout.floors; ++f)
+        for (int y = 0; y < layout.height; ++y)
+            for (int x = 0; x < layout.width; ++x) {
+                if (!isExit({x, y, f}) || isExit({x - 1, y, f}) || isExit({x, y - 1, f})) continue;
+                const bool alongX = isExit({x + 1, y, f});
+                int span = 1;
+                while (isExit({x + (alongX ? span : 0), y + (alongX ? 0 : span), f})) ++span;
+                const int middle = (span - 1) / 2;
+                layout.cells[layout.index({x + (alongX ? middle : 0), y + (alongX ? 0 : middle), f})].exitBoard = true;
+            }
 }
 } // namespace
 
@@ -217,23 +233,26 @@ Result<Building::Owner<Building::Data>> Building::allocate(Layout layout) {
     }
 }
 
-Result<Building> Building::build(Layout layout, bool generateSigns) {
+Result<Building> Building::build(Layout layout) {
     if (auto result = validateLayoutDimensions(layout); !result) return std::unexpected(result.error());
     if (auto result = resetCellTopology(layout); !result) return std::unexpected(result.error());
+
+    if (auto result = prepareFloors(layout); !result) return std::unexpected(result.error());
+    for (int i = 0; i < layout.wells.GetSize(); ++i)
+        if (layout.wells[i].lastFloor == -1) layout.wells[i].lastFloor = layout.floors - 1;
+    markExitBoards(layout);
 
     auto storage = allocate(Move(layout));
     if (!storage) return std::unexpected(storage.error());
     auto& data = *storage;
     const Building building(data);
-    auto groundExit = indexFloorCells(data->layout, building, data->graph, data->exits);
+    auto groundExit = indexFloorCells(data->layout, building, data->graph, data->exits, data->landingPad);
     if (!groundExit) return std::unexpected(groundExit.error());
     if (auto result = connectStairwells(data->layout, building, data->graph, data->passages); !result)
         return std::unexpected(result.error());
     if (auto result = validateStairConnections(building); !result) return std::unexpected(result.error());
     if (auto result = validateGroundExitReachability(data->graph, *groundExit); !result)
         return std::unexpected(result.error());
-    if (generateSigns)
-        if (auto result = addExitSigns(data->layout, building); !result) return std::unexpected(result.error());
     return building;
 }
 namespace {
@@ -249,15 +268,15 @@ void encloseFloor(Layout& layout, int floor) {
                 placeTile(layout, floor, x, y, facade);
 }
 
-void furnishRoom(const auto& place, Map map, GraphRandom& rng, int left, int right, int near, int far, bool lounge) {
-    if (lounge) {
+void furnishRoom(const auto& place, GraphRandom& rng, int left, int right, int near, int far,
+                 Tile furniture, int rowSpacing) {
+    if (furniture == Tile::Sofa) {
         for (int x = left + 3; x < left + 7; ++x)
             place(x, near + 3, Tile::Sofa);
         for (int x = right - 6; x < right - 3; ++x)
             place(x, near + 5, Tile::Table);
     } else {
-        const Tile furniture = map == Map::Hospital ? Tile::Bed : map == Map::Bunker ? Tile::Crate : Tile::Desk;
-        for (int depth = near + 3; depth <= far - 2; depth += map == Map::Bunker ? 3 : 4)
+        for (int depth = near + 3; depth <= far - 2; depth += rowSpacing)
             for (int x : {left + 3, right - 5}) {
                 const int start = x + int(rng.Next() >> 31);
                 place(start, depth, furniture);
@@ -271,6 +290,11 @@ void buildRoomRows(Layout& layout, int floor, int side, GraphRandom& rng) {
     const int center = layout.height / 2, gallery = center / 2;
     const int edgeDepth = center - (side > 0 ? 1 : 0);
     const int roomCount = layout.map == Map::Hospital ? 6 : layout.map == Map::Bunker ? 5 : 4;
+    const bool bunker = layout.map == Map::Bunker;
+    const Tile usualFurniture = bunker ? Tile::Crate : layout.map == Map::Hospital ? Tile::Bed : Tile::Desk;
+    // Выбираем центральное помещение под лабораторию, сохраняя исходные комнаты отдыха.
+    const int centerRoom = roomCount / 2;
+    const int labRoom = (centerRoom + floor) % 4 == 0 ? centerRoom + 1 : centerRoom;
     auto place = [&](int x, int depth, Tile tile) { placeTile(layout, floor, x, center + side * depth, tile); };
     for (int row = 0; row < 2; ++row) {
         const int near = row ? gallery + 2 : 3;
@@ -288,7 +312,9 @@ void buildRoomRows(Layout& layout, int floor, int side, GraphRandom& rng) {
                 for (int depth = near; depth <= far && depth < edgeDepth; ++depth)
                     place(left, depth, depth == (near + far) / 2 ? Tile::Door : Tile::Wall);
             const bool lounge = (room + row + floor + (side > 0)) % 4 == 0;
-            furnishRoom(place, layout.map, rng, left, right, near, far, lounge);
+            const bool laboratory = bunker && side < 0 && row == 0 && room == labRoom;
+            const Tile furniture = lounge ? Tile::Sofa : laboratory ? Tile::LabBench : usualFurniture;
+            furnishRoom(place, rng, left, right, near, far, furniture, bunker ? 3 : 4);
         }
     }
     // Поперечные проходы соединяют продольные галереи.
@@ -306,21 +332,23 @@ void buildLiftBank(Layout& layout, int floor) {
 }
 
 void buildStairwell(Layout& layout, int floor, const Stairwell& well) {
+    if (!well.serves(floor)) return;
     auto mark = [&](int lane, int depth, Tile tile, int rise = 0) {
         auto& cell = layout.cells[layout.index(well.at(lane, depth, floor))];
         cell.tile = tile;
         cell.rise = rise;
     };
-    for (int offset : {-4, 4})
-        placeTile(layout, floor, well.x + offset, well.y + 2 * well.direction, Tile::Door);
+    if (layout.levels[floor].role == FloorRole::Interior || layout.levels[floor].role == FloorRole::Underground)
+        for (int offset : {-4, 4})
+            placeTile(layout, floor, well.x + offset, well.y + 2 * well.direction, Tile::Door);
     // Проём сохраняется на верхнем этаже: в нём виден марш снизу.
     for (int depth = 1; depth <= well.run + 1; ++depth)
         for (int lane = -2; lane <= 2; ++lane)
             mark(lane, depth, Tile::Shaft);
     for (int lane = -2; lane <= 2; ++lane)
         mark(lane, 0, Tile::Floor);
-    if (floor > 0) mark(1, 0, Tile::Stair);
-    if (floor + 1 == layout.floors) return;
+    if (floor > well.firstFloor) mark(1, 0, Tile::Stair);
+    if (floor == well.lastFloor) return;
 
     mark(-1, 0, Tile::Stair);
     for (int depth = 1; depth <= well.run; ++depth) {
@@ -333,24 +361,53 @@ void buildStairwell(Layout& layout, int floor, const Stairwell& well) {
 
 void placeExits(Layout& layout, int floor) {
     const int center = layout.height / 2;
-    if (floor == 0 || (layout.map == Map::Bunker && floor == 2))
+    if (floor == 0 && layout.map != Map::Bunker)
         placeTile(layout, floor, 0, center, Tile::Exit);
     if (floor == 0 && layout.map == Map::Hospital)
         placeTile(layout, floor, layout.width - 1, center, Tile::Exit);
-    if (layout.map == Map::Evolution && floor == layout.floors - 1)
-        for (int x = layout.width / 2 - 2; x <= layout.width / 2 + 2; ++x)
-            for (int y = center - 1; y <= center + 1; ++y)
-                placeTile(layout, floor, x, y, Tile::Pad);
+}
+
+void buildHelipad(Layout& layout, int floor) {
+    const int x = layout.width / 2, y = layout.height / 2;
+    constexpr int halfWidth = 10, halfDepth = 8, separation = 3;
+    for (int row = y - halfDepth; row <= y + halfDepth; ++row)
+        for (int column = x - halfWidth; column <= x + halfWidth; ++column)
+            placeTile(layout, floor, column, row, Tile::Helipad);
+    for (int row = y + halfDepth + separation + 1; row <= y + halfDepth + separation + 3; ++row)
+        for (int column = x - 2; column <= x + 2; ++column)
+            placeTile(layout, floor, column, row, Tile::Pad);
+}
+
+void buildEntranceHut(Layout& layout, int floor) {
+    const auto& well = layout.wells[0];
+    const int left = well.x - 4, right = well.x + 5;
+    const int top = well.y - well.run - 2, bottom = well.y + 3;
+    for (int y = 0; y < layout.height; ++y)
+        for (int x = 0; x < layout.width; ++x) {
+            Tile tile = Tile::Void;
+            if (x >= left && x <= right && y >= top && y <= bottom)
+                tile = x == left || x == right || y == top || y == bottom ? Tile::Wall : Tile::Floor;
+            placeTile(layout, floor, x, y, tile);
+        }
+    placeTile(layout, floor, left, well.y, Tile::Exit);
 }
 
 void generateFloor(Layout& layout, int floor, GraphRandom& rng) {
-    encloseFloor(layout, floor);
-    for (int side : {-1, 1})
-        buildRoomRows(layout, floor, side, rng);
-    if (layout.map == Map::Evolution) buildLiftBank(layout, floor);
+    const auto role = layout.levels[floor].role;
+    if (role == FloorRole::Entrance) {
+        buildEntranceHut(layout, floor);
+    } else {
+        encloseFloor(layout, floor);
+        if (role != FloorRole::Roof) {
+            for (int side : {-1, 1})
+                buildRoomRows(layout, floor, side, rng);
+            if (layout.map == Map::Evolution) buildLiftBank(layout, floor);
+        }
+    }
     for (int i = 0; i < layout.wells.GetSize(); ++i)
         buildStairwell(layout, floor, layout.wells[i]);
     placeExits(layout, floor);
+    if (role == FloorRole::Roof) buildHelipad(layout, floor);
 }
 } // namespace
 
@@ -361,18 +418,29 @@ Result<Building> generate(Map map, uint32_t seed) {
     b.map = map;
     b.width = map == Map::Hospital ? 100 : 80;
     b.height = map == Map::Hospital ? 70 : map == Map::Bunker ? 60 : 80;
-    b.floors = map == Map::Hospital ? 3 : map == Map::Bunker ? 4 : 8;
+    b.floors = map == Map::Hospital ? 3 : map == Map::Bunker ? 5 : 9;
     if (auto s = b.cells.Resize(b.width * b.height * b.floors); !s)
         return std::unexpected(s.error());
+    if (auto s = b.levels.Resize(b.floors); !s) return std::unexpected(s.error());
+    for (int i = 0; i < b.floors; ++i) {
+        const int base = map == Map::Bunker ? b.floors - 1 : 0;
+        FloorRole role = FloorRole::Interior;
+        if (map == Map::Bunker) role = i == base ? FloorRole::Entrance : FloorRole::Underground;
+        if (map == Map::Evolution && i == b.floors - 1) role = FloorRole::Roof;
+        b.levels[i] = {i - base + 1, (i - base) * Stairwell::floorHeight, role};
+    }
     const int center = b.height / 2, gallery = center / 2;
     for (auto well : {Stairwell{8, center - 1, -1}, Stairwell{b.width - 9, center + 1, 1},
                       Stairwell{b.width / 2 - 7, center - gallery - 1, -1},
-                      Stairwell{b.width / 2 + 7, center + gallery + 1, 1}})
+                      Stairwell{b.width / 2 + 7, center + gallery + 1, 1}}) {
+        well.lastFloor = b.floors - 1;
+        if (map == Map::Bunker && !b.wells.IsEmpty()) --well.lastFloor;
         if (auto added = b.wells.Append(well); !added)
             return std::unexpected(added.error());
+    }
     GraphRandom rng(seed ^ 0xfbb932u);
     for (int floor = 0; floor < b.floors; ++floor)
         generateFloor(b, floor, rng);
-    return Building::build(Move(b), true);
+    return Building::build(Move(b));
 }
 } // namespace evac

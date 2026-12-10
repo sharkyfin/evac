@@ -5,6 +5,7 @@
 namespace evac {
 namespace {
 constexpr int flightPeriod = 300, arrivalDelay = 120, departureDelay = 200;
+constexpr int reactionTicks = 20, scanInterval = 3, idleReviewInterval = 6;
 constexpr int maxPadWait = flightPeriod + departureDelay - arrivalDelay;
 }
 Result<Simulation> Simulation::create(const Building& b, Config c, Strategy strategy) {
@@ -44,7 +45,8 @@ Status Simulation::spawnPopulation(const Scenario& scenario) {
         a.motion.heading = start.heading;
         a.traits = start.traits;
         world.cells[start.at.Index()].occupant = a.id;
-        if (auto s = initializeKnowledge(building, a, config.seed); !s) return s;
+        if (auto s = initializeKnowledge(building, a); !s) return s;
+        if (auto s = scenario.recallArrival(a); !s) return s;
     }
     // Первое наблюдение видит уже полностью расставленное население.
     for (int i = 0; i < people.GetSize(); ++i)
@@ -83,14 +85,26 @@ void Simulation::evacuate(Agent& a) {
     ++evacuated;
     if (!telemetry.IsEmpty()) ++telemetry[a.motion.at.Index()].evacuated;
 }
-void Simulation::raiseAlarm() {
-    if (world.alarm) return;
+Status Simulation::raiseAlarm() {
+    if (world.alarm) return {};
     world.alarm = true;
     world.alarmAt = clock;
     for (int i = 0; i < people.GetSize(); ++i) {
         people[i].navigation.clear();
-        people[i].motion.readyAt = clock;
+        auto& agent = people[i];
+        const auto reaction = deterministicRoll(config.seed ^ 0x7aff1e0u, 0, i) % reactionTicks;
+        agent.motion.readyAt = clock + (agent.moving() ? 0 : int(reaction));
+        agent.navigation.nextExitSearch = agent.navigation.nextFrontierSearch = clock;
+        agent.navigation.reason = Reason::Reaction;
     }
+    if (!building.hasLandingPad()) return {};
+    for (int flight = clock; flight + arrivalDelay < config.limit; flight += flightPeriod) {
+        if (auto added = events.add(building, clock, {flight + arrivalDelay, EventType::Arrival, {}}); !added)
+            return added;
+        if (auto added = events.add(building, clock, {flight + departureDelay, EventType::Departure, {}}); !added)
+            return added;
+    }
+    return {};
 }
 
 void Simulation::arriveHelicopter() {
@@ -124,8 +138,7 @@ Status Simulation::departHelicopter() {
 Status Simulation::applyEvent(Event event) {
     switch (event.type) {
     case EventType::Alarm:
-        raiseAlarm();
-        return {};
+        return raiseAlarm();
     case EventType::Arrival:
         arriveHelicopter();
         return {};
@@ -144,11 +157,6 @@ Status Simulation::step() {
 Status Simulation::applyEvents() {
     while (auto event = events.takeDue(clock))
         if (auto result = applyEvent(*event); !result) return result;
-    if (world.alarm && config.map == Map::Evolution) {
-        const int phase = (clock - world.alarmAt) % flightPeriod;
-        if (phase == arrivalDelay) arriveHelicopter();
-        if (phase == departureDelay) return departHelicopter();
-    }
     return {};
 }
 
@@ -165,6 +173,7 @@ void Simulation::serviceExit(Agent& agent) {
         if (tile == Tile::Pad && clock >= agent.motion.padRetryAfter) {
             if (agent.state != State::AtPad) agent.motion.padArrivalTick = clock;
             if (clock - agent.motion.padArrivalTick < maxPadWait) {
+                agent.navigation.reason = Reason::WaitForFlight;
                 agent.state = State::AtPad;
                 return;
             }
@@ -218,7 +227,7 @@ Status Simulation::collectIntent(Agent& agent) {
     const auto target = agent.navigation.next();
     if (!target) {
         motion.heading = (motion.heading + 1) % 4;
-        motion.readyAt = clock + 3;
+        motion.readyAt = clock + (agent.navigation.reason == Reason::Scan ? scanInterval : idleReviewInterval);
         agent.state = State::Waiting;
         return {};
     }

@@ -1,5 +1,6 @@
 import './style.css';
 import { Scenery } from './scenery.js';
+import { FloorRole, floorLabel } from './levels.js';
 const $ = (id) => document.getElementById(id);
 const room = ['Палатное отделение', 'Технический уровень', 'Офисный уровень'];
 const states = [
@@ -21,6 +22,12 @@ const reasons = [
   'Конфликт',
   'Толчок',
   'Посадка',
+  'Возврат по памяти',
+  'Видимое движение толпы',
+  'Лестничный переход',
+  'Ожидание доступного пути',
+  'Реакция на тревогу',
+  'Ожидание рейса',
 ];
 const flags = {
   graph: false, sight: false, memory: false, path: false, history: false, search: false,
@@ -60,7 +67,8 @@ let engine,
   b,
   level = 4,
   current = 1,
-  mode = 1,
+  soloStrategy = read('mode'),
+  comparisonEnabled = false,
   playing = false,
   rate = 1,
   selected = null,
@@ -96,8 +104,15 @@ function switchFloor(f) {
   level = f;
   clearSelection();
   scene.selectFloor(level);
-  for (const btn of $('floors').children) btn.classList.toggle('selected', +btn.value === level);
-  $('roomTitle').textContent = b.map === 2 && f === b.floors - 1 ? 'Вертолётная площадка' : room[b.map];
+  for (const btn of $('floors').children) {
+    const active = +btn.value === level;
+    btn.classList.toggle('selected', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  $('roomTitle').textContent = {
+    [FloorRole.Entrance]: 'Входная будка',
+    [FloorRole.Roof]: 'Вертолётная площадка',
+  }[b.levels[level].role] ?? room[b.map];
   refreshView(true);
 }
 function readSettings() {
@@ -107,11 +122,12 @@ function readSettings() {
     simulationMode: read('simulationMode'),
   };
 }
-function resetSimulation(cfg, selectedMap = read('map'), selectedMode = read('mode')) {
+function resetSimulation(cfg, selectedMap = read('map'), strategy = soloStrategy, compare = comparisonEnabled) {
+  const changeGeometry = !b || b.map !== selectedMap || b.seed !== cfg.seed;
   unwrap(
     engine.reset(
       selectedMap,
-      selectedMode,
+      compare ? 2 : strategy,
       cfg.people,
       cfg.seed,
       cfg.employees,
@@ -133,9 +149,12 @@ function resetSimulation(cfg, selectedMap = read('map'), selectedMode = read('mo
   selected = detail = null;
   layerCache = null;
   activeConfig = { ...cfg };
-  mode = selectedMode;
-  current = mode === 2 ? 0 : mode;
-  if (!b || b.map !== selectedMap || b.seed !== cfg.seed) {
+  soloStrategy = strategy;
+  comparisonEnabled = compare;
+  $('mode').disabled = comparisonEnabled;
+  $('compareToggle').setAttribute('aria-pressed', String(comparisonEnabled));
+  current = comparisonEnabled ? 0 : soloStrategy;
+  if (changeGeometry) {
     b = unwrap(engine.geometry());
     b.seed = cfg.seed;
     scene.reset(b);
@@ -148,7 +167,7 @@ function resetSimulation(cfg, selectedMap = read('map'), selectedMode = read('mo
   $('floors').replaceChildren();
   for (let f = b.floors - 1; f >= 0; --f) {
     const button = document.createElement('button');
-    const label = b.map === 1 ? '−' + (b.floors - f) : f + 1;
+    const label = floorLabel(b.levels[f]);
     button.textContent = label;
     button.value = f;
     button.setAttribute('aria-label', 'Этаж ' + label);
@@ -156,8 +175,12 @@ function resetSimulation(cfg, selectedMap = read('map'), selectedMode = read('mo
     $('floors').append(button);
   }
   $('mapSize').textContent = b.width + ' × ' + b.height;
-  switchFloor(b.map === 2 ? 4 : 0);
-  if (mode === 2) $('stats').open = true;
+  if (changeGeometry) {
+    const entrance = b.levels.findIndex(({ role }) => role === FloorRole.Entrance);
+    level = entrance >= 0 ? entrance : b.map === 2 ? 4 : 0;
+  }
+  switchFloor(level);
+  if (comparisonEnabled) $('stats').open = true;
 }
 function clearCanvas(el) {
   const w = Math.max(1, Math.round(el.clientWidth * 2)),
@@ -172,9 +195,10 @@ function clearCanvas(el) {
 }
 function drawFloorMap(s) {
   const [ctx, w, h] = clearCanvas($('mini')),
-    scale = Math.min((w - 8) / b.width, (h - 5) / b.height);
+    { left, top, right, bottom } = b.levels[level],
+    scale = Math.min((w - 8) / (right - left), (h - 5) / (bottom - top));
   ctx.save();
-  ctx.translate((w - scale * b.width) / 2, (h - scale * b.height) / 2);
+  ctx.translate((w - scale * (left + right)) / 2, (h - scale * (top + bottom)) / 2);
   ctx.scale(scale, scale);
   const colors = [
     '#525c68',
@@ -194,13 +218,18 @@ function drawFloorMap(s) {
     '#829099',
     '#303b47',
     '#d2b778',
+    null,
+    '#677985',
+    '#72918b',
   ];
   for (let i = 0; i < b.width * b.height; i++) {
-    ctx.fillStyle = colors[b.tiles[level * b.width * b.height + i]];
+    const tile = b.tiles[level * b.width * b.height + i];
+    if (tile === 17) continue;
+    ctx.fillStyle = colors[tile];
     ctx.fillRect(i % b.width, (i / b.width) | 0, 1, 1);
   }
-  for (const [id, x, y, , , , , , , owner] of s.people)
-    if (owner === level) {
+  for (const [id, x, y, , , , , , , lower, upper] of s.people)
+    if (lower === level || upper === level) {
       ctx.fillStyle = id === selected ? '#fff' : '#c3ef95';
       ctx.fillRect(x + 0.1, y + 0.1, 0.82, 0.82);
     }
@@ -259,16 +288,17 @@ function inspectAgent(id, redraw = true) {
     `Обзор ${k.radius} м · ${k.angle}°${k.dark ? " · темно" : ""}${k.smoke ? " · дым " + k.smoke + "/3" : ""}`,
     reasons[k.reason],
     `Видит: ${k.visible.length} · помнит на этаже: ${k.known.length}`,
-    `Известные клетки выхода: ${k.exits}`,
-        goal ? `Цель · (${goal[0]}, ${goal[1]}), этаж ${goal[2] + 1}` : 'Цель · осмотр',
+    `Известные клетки выхода: ${k.exits} · повторных посещений: ${k.revisits}`,
+    goal ? `Цель · (${goal[0]}, ${goal[1]}), этаж ${floorLabel(b.levels[goal[2]])}` : 'Маршрут пока не выбран',
+    k.replannedAt >= 0 ? `Перепланирование на такте ${k.replannedAt}` : '',
     `Шагов: ${Math.max(0, k.route.length - 1)} · в заторе: ${k.blockedTicks} такт.`,
     algorithm ? `${algorithm} · ${k.searchCount} вершин, такт ${k.searchTick}` : 'Поиск ещё не записан',
-  ].join('<br>');
+  ].filter(Boolean).join('<br>');
   if (redraw) redrawLayers(true);
 }
 function readRunSnapshots() {
   for (let run = 0; run < 2; run++) {
-    if (mode !== 2 && mode !== run) continue;
+    if (!comparisonEnabled && soloStrategy !== run) continue;
     const snapshot = unwrap(run === current ? engine.snapshot(run) : engine.summary(run));
     if (run === current) {
       const { people, peopleStride } = snapshot;
@@ -283,7 +313,7 @@ function readRunSnapshots() {
 }
 
 function updateRunStatistics(snapshot) {
-  if (b.map === 2 && level === b.floors - 1)
+  if (b.levels[level].role === FloorRole.Roof)
     $('roomTitle').textContent = snapshot.helicopter
       ? `Вертолёт на площадке · ${snapshot.capacity} мест`
       : `Вертолётная площадка · увезено последним рейсом: ${snapshot.passengers}`;
@@ -315,18 +345,22 @@ function selectComparedRun(run) {
 
 function updateComparison(total) {
   const panel = $('comparison');
-  if (mode !== 2) {
-    panel.textContent = current ? 'B · Frontier' : 'A · Reactive';
+  if (!comparisonEnabled) {
+    panel.textContent = current ? 'Frontier' : 'Reactive Greedy';
     return;
   }
-  panel.replaceChildren();
+  if (panel.children.length !== 2) {
+    panel.replaceChildren(...[0, 1].map((run) => {
+      const button = document.createElement('button');
+      button.onclick = () => selectComparedRun(run);
+      return button;
+    }));
+  }
   for (let run = 0; run < 2; run++) {
-    const button = document.createElement('button');
-    const label = run ? 'B · Frontier' : 'A · Reactive';
+    const button = panel.children[run];
+    const label = run ? 'B · Frontier' : 'A · Reactive Greedy';
     button.textContent = label + ' ' + snapshots[run].evacuated + '/' + total;
     button.setAttribute('aria-pressed', String(current === run));
-    button.onclick = () => selectComparedRun(run);
-    panel.append(button);
   }
 }
 
@@ -433,7 +467,8 @@ function bindEventDialog() {
     const start = level * b.width * b.height;
     for (let i = 0; i < b.width * b.height; i++) {
       const tile = b.tiles[start + i];
-      context.fillStyle = tile === 1 || tile === 2 || tile === 15 ? '#202731' : '#354252';
+      if (tile === 17) continue;
+      context.fillStyle = tile === 1 || tile === 2 || tile === 15 || tile === 18 ? '#202731' : '#354252';
       context.fillRect((i % b.width) * 4, Math.floor(i / b.width) * 4, 4, 4);
     }
     context.fillStyle = '#68a6a8';
@@ -493,7 +528,7 @@ function bindIncidentLog() {
     const labels = ['Тревога', 'Закрытие двери', 'Открытие двери', 'Закрытие выхода', 'Открытие выхода',
       'Возгорание', 'Распространение огня', 'Дым', 'Прибытие', 'Отправление', 'Свет выключен',
       'Свет включён', 'Лестница закрыта', 'Лестница открыта', 'Препятствие', 'Препятствие убрано',
-      'Зона закрыта', 'Зона открыта', 'Указатель выключен', 'Указатель включён', 'Дым рассеян',
+      'Зона закрыта', 'Зона открыта', 'Табличка «ВЫХОД» выключена', 'Табличка «ВЫХОД» включена', 'Дым рассеян',
       'Очаг потушен', 'Распространение дыма', 'Ослабление дыма', 'Открытие зоны по таймеру'];
     $('logList').replaceChildren(...rows.map(([tick, type, vertex, applied]) => {
       const row = document.createElement('li');
@@ -531,7 +566,8 @@ function bindSettings() {
     $('people').value = cfg.people;
     resetSimulation(cfg);
   };
-  $('mode').onchange = () => resetSimulation(activeConfig);
+  $('mode').onchange = () => resetSimulation(activeConfig, read('map'), read('mode'));
+  $('compareToggle').onclick = () => resetSimulation(activeConfig, read('map'), soloStrategy, !comparisonEnabled);
   $('options').onclick = () => {
     $('settings').showModal();
   };

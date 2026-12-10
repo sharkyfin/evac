@@ -79,11 +79,11 @@ val collectHazards(const Simulation& sim) {
     for (int i = 0; i < state.affected.GetSize(); ++i) {
         const VertexId vertex = state.affected[i];
         const auto& cell = state.cells[vertex.Index()];
-        if (!(cell.fire || cell.closed || cell.smoke || cell.obstacle || cell.restrictedUntil || cell.signOff)) continue;
+        if (!(cell.fire || cell.closed || cell.smoke || cell.obstacle || cell.restrictedUntil || cell.exitBoardOff)) continue;
         auto hazard = point(sim.layout().point(vertex));
         hazard.set(3, cell.fire ? 2 : cell.closed ? 1 : cell.obstacle ? 4 : cell.restrictedUntil ? 5 : cell.smoke ? 3 : 0);
         hazard.set(4, int(cell.smoke));
-        hazard.set(5, cell.signOff);
+        hazard.set(5, cell.exitBoardOff);
         hazards.call<void>("push", hazard);
     }
     return hazards;
@@ -152,11 +152,11 @@ class Session {
 
 public:
     // Обе новые симуляции создаются до переключения; ошибка конфигурации сохраняет открытую сцену.
-    val reset(int map, int mode, int people, int seed, int workers, int visitors, int selfish, int vision,
+    val reset(int map, int strategyChoice, int people, int seed, int workers, int visitors, int selfish, int vision,
               int fov, bool hazards, int limit, int capacity, int speedPercent, int simulationMode,
               int probability, int interval, int intensity, int scale) {
-        if (mode < 0 || mode > int(StrategySelection::Both) || seed < 0)
-            return failure({ErrorCode::InvalidArgument, "Проверьте режим и seed."});
+        if (strategyChoice < 0 || strategyChoice > int(StrategySelection::Both) || seed < 0)
+            return failure({ErrorCode::InvalidArgument, "Проверьте выбор стратегии и seed."});
         Config config;
         config.map = Map(map);
         config.mode = SimulationMode(simulationMode);
@@ -177,7 +177,7 @@ public:
 
         std::optional<Simulation> fresh[strategyCount];
         for (int i = 0; i < strategyCount; ++i) {
-            if (!selects(StrategySelection(mode), i)) continue;
+            if (!selects(StrategySelection(strategyChoice), i)) continue;
             auto sim = Simulation::create(*scenario, comparedStrategies[i]);
             if (!sim) return failure(sim.error());
             fresh[i].emplace(Move(*sim));
@@ -245,7 +245,7 @@ public:
         if (!building) return failure(missingScene);
         const auto& b = *building;
         auto o = val::object(), tiles = val::array(), edges = val::array(),
-             rises = val::array(), signs = val::array(), wells = val::array();
+             rises = val::array(), exitBoards = val::array(), wells = val::array(), levels = val::array();
         o.set("width", b.width());
         o.set("height", b.height());
         o.set("floors", b.floors());
@@ -253,12 +253,7 @@ public:
         for (int i = 0; i < b.cells().GetSize(); ++i) {
             tiles.set(i, int(b.cells()[i].tile));
             rises.set(i, b.cells()[i].rise);
-            if (b.cells()[i].sign >= 0) {
-                auto sign = val::array();
-                sign.set(0, i);
-                sign.set(1, int(b.cells()[i].sign));
-                signs.call<void>("push", sign);
-            }
+            if (b.cells()[i].exitBoard) exitBoards.call<void>("push", i);
         }
         auto s = b.graph().ForEachEdge([&](EdgeId e, VertexId a, VertexId z) -> Status {
             edges.set(e.Index() * 2, b.index(b.point(a)));
@@ -275,11 +270,26 @@ public:
             v.set(0, well.x);
             v.set(1, well.y);
             v.set(2, well.direction);
+            v.set(3, well.firstFloor);
+            v.set(4, well.lastFloor);
             wells.set(i, v);
         }
         o.set("wells", wells);
         o.set("rises", rises);
-        o.set("signs", signs);
+        o.set("exitBoards", exitBoards);
+        for (int i = 0; i < b.floors(); ++i) {
+            const auto& floor = b.floor(FloorId(i));
+            auto v = val::object();
+            v.set("number", floor.number);
+            v.set("height", floor.height);
+            v.set("role", int(floor.role));
+            v.set("left", floor.left);
+            v.set("top", floor.top);
+            v.set("right", floor.right);
+            v.set("bottom", floor.bottom);
+            levels.set(i, v);
+        }
+        o.set("levels", levels);
         o.set("risers", Stairwell::risers);
         o.set("stairRun", Stairwell::run);
         o.set("floorHeight", Stairwell::floorHeight);
@@ -429,6 +439,8 @@ public:
         o.set("state", int(a.state));
         o.set("role", int(a.traits.familiarity));
         o.set("reason", int(a.navigation.reason));
+        o.set("replannedAt", a.navigation.replannedAt);
+        o.set("revisits", a.metrics.revisits);
         o.set("exits", a.knowledge.exits);
         o.set("angle", a.traits.angle);
         o.set("radius", a.traits.radius);

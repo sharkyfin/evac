@@ -1,6 +1,7 @@
 #pragma once
 #include "agent.hpp"
 #include "events.hpp"
+#include "algorithms/Traversal.hpp"
 
 namespace evac {
 struct Spawn {
@@ -16,9 +17,11 @@ class Scenario {
     Config config;
     DynamicArray<Spawn> roster;
     EventSchedule script;
+    DynamicArray<Predecessor> arrivalRoutes;
 
     Scenario(const Building& b, Config c) : building(b), config(c) {}
     static Result<Scenario> assemble(const Building&, Config, const DynamicArray<Event>&);
+    Status prepareArrivals();
     Status generatePopulation(DynamicArray<VertexId>&);
     Status generateEvents(const DynamicArray<VertexId>& places);
 
@@ -29,6 +32,7 @@ public:
     const Building& layout() const { return building; }
     const Config& settings() const { return config; }
     const auto& population() const { return roster; }
+    [[nodiscard]] Status recallArrival(Agent&) const;
     const auto& schedule() const { return script; }
 };
 } // namespace evac

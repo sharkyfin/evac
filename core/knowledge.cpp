@@ -5,8 +5,6 @@ namespace {
 void describe(Memory& memory, const Cell& cell) {
     memory.known = true;
     memory.landing = cell.tile == Tile::Stair;
-    memory.exit = cell.tile == Tile::Exit || cell.tile == Tile::Pad;
-    memory.pad = cell.tile == Tile::Pad;
     memory.flight = cell.tile == Tile::Flight;
 }
 }
@@ -50,7 +48,10 @@ Memory Knowledge::recall(VertexId v) const {
     if (!v.Fits(vertices)) return {};
     auto memory = nodes.read(v.Index());
     if (staff) {
-        describe(memory, layout->cell(layout->point(v)));
+        const auto& cell = layout->cell(layout->point(v));
+        describe(memory, cell);
+        memory.exit = cell.tile == Tile::Exit || cell.tile == Tile::Pad;
+        memory.pad = cell.tile == Tile::Pad;
         memory.inspected = 15;
     }
     return memory;
@@ -66,7 +67,6 @@ Status Knowledge::learnCell(VertexId v, std::optional<bool> blocked, int tick) {
     auto& memory = **entry;
     if (!staff && !memory.known) {
         describe(memory, layout->cell(layout->point(v)));
-        exits += memory.exit;
         mapChanged = true;
     }
     if (blocked) {
@@ -81,12 +81,33 @@ Status Knowledge::learnCell(VertexId v, std::optional<bool> blocked, int tick) {
 Status Knowledge::block(VertexId v, int tick) {
     return learnCell(v, true, tick);
 }
-Status Knowledge::readSign(VertexId vertex, int direction) {
-    if (!knows(vertex) || direction < -1 || direction > 3)
-        return Fail(ErrorCode::InvalidArgument, "Некорректное наблюдение указателя.");
+Status Knowledge::recognizeExit(VertexId vertex) {
+    if (!knows(vertex)) return Fail(ErrorCode::NotFound, "Выход ещё не наблюдался.");
+    const Tile tile = layout->tile(vertex);
+    if (tile != Tile::Exit && tile != Tile::Pad)
+        return Fail(ErrorCode::InvalidArgument, "В этой клетке нет выхода.");
+    if (staff || nodes.read(vertex.Index()).exit) return {};
     auto entry = edit(vertex);
     if (!entry) return std::unexpected(entry.error());
-    (**entry).signDirection = direction;
+    (**entry).exit = true;
+    (**entry).pad = tile == Tile::Pad;
+    ++exits;
+    mapChanged = true;
+    return {};
+}
+Status Knowledge::rememberArrival(VertexId vertex) {
+    if (auto noted = learnCell(vertex); !noted) return noted;
+    auto entry = edit(vertex);
+    if (!entry) return std::unexpected(entry.error());
+    (**entry).arrival = true;
+    return {};
+}
+Status Knowledge::observeCell(VertexId vertex, bool blocked, int tick, uint8_t smoke, bool crowded) {
+    if (auto learned = learnCell(vertex, blocked, tick); !learned) return learned;
+    auto entry = edit(vertex);
+    if (!entry) return std::unexpected(entry.error());
+    (**entry).smoke = smoke;
+    (**entry).crowded = crowded;
     return {};
 }
 Status Knowledge::visit(VertexId v, int tick) {
@@ -105,6 +126,7 @@ Status Knowledge::avoid(VertexId v, int until) {
 }
 Status Knowledge::inspect(VertexId v, uint8_t directions) {
     if (directions > 15 || !knows(v)) return Fail(ErrorCode::InvalidArgument, "Недопустимый осмотр.");
+    if ((nodes.read(v.Index()).inspected & directions) == directions) return {};
     auto entry = edit(v);
     if (!entry) return std::unexpected(entry.error());
     (**entry).inspected |= directions;

@@ -29,7 +29,10 @@ enum class Tile {
     Table,
     Lift,
     Shaft,
-    Flight
+    Flight,
+    Void,
+    Helipad, // Посадочная зона вертолёта отделена от клеток ожидания Pad.
+    LabBench
 };
 enum class FloorId : int {};
 struct Point {
@@ -46,7 +49,7 @@ struct Cell {
     Tile tile{Tile::Floor};
     VertexId vertex{-1};
     PassageId passage{-1}; // Общий идентификатор маршей и двух порогов между этажами.
-    int8_t sign{-1}; // 0–3 задают направление, 4 отмечает сам выход.
+    bool exitBoard{}; // Одна табличка на физический проём.
     int8_t rise{}; // Высота центра пути в подступенках над плитой своего этажа.
 };
 using GridGraph = UndirectedGraph<Point, int>;
@@ -59,6 +62,8 @@ inline int directionTo(Point from, Point to) {
 constexpr int horizontalLength = 6; // Дециметры в клетке.
 struct Stairwell {
     int x{}, y{}, direction{};
+    int firstFloor{}, lastFloor{-1}; // Включительно, по индексам хранения.
+    bool serves(int floor) const { return firstFloor <= floor && floor <= lastFloor; }
     static constexpr int run = 5, risers = 4 * run;
     static constexpr double floorHeight = 5.; // Три метра в координатах сетки по 0,6 м.
     Point at(int lane, int depth, int floor) const { return {x + lane, y + direction * depth, floor}; }
@@ -67,14 +72,24 @@ constexpr bool stair(Tile t) {
     return t == Tile::Stair || t == Tile::Flight;
 }
 constexpr bool solid(Tile t) {
-    return (t >= Tile::Wall && t <= Tile::Plant) || (t >= Tile::Sofa && t <= Tile::Shaft);
+    return t == Tile::Void || t == Tile::Helipad || t == Tile::LabBench ||
+           (t >= Tile::Wall && t <= Tile::Plant) || (t >= Tile::Sofa && t <= Tile::Shaft);
 }
+enum class FloorRole { Interior, Underground, Entrance, Roof };
+struct Floor {
+    int number{};
+    double height{}; // Координаты сетки относительно поверхности.
+    FloorRole role{FloorRole::Interior};
+    int left{}, top{}, right{}, bottom{}; // Полуоткрытая область контура, Void задаёт маску.
+    bool supportsPopulation() const { return role != FloorRole::Entrance && role != FloorRole::Roof; }
+};
 // Планировка принадлежит редактору до построения графа.
 struct Layout {
     Map map{};
     int width{}, height{}, floors{};
     DynamicArray<Cell> cells;
     DynamicArray<Stairwell> wells;
+    DynamicArray<Floor> levels;
     int index(Point p) const { return (p.level() * height + p.y) * width + p.x; }
     bool inside(Point p) const {
         return p.x >= 0 && p.x < width && p.y >= 0 && p.y < height && p.level() >= 0 && p.level() < floors;
@@ -94,11 +109,12 @@ class Building {
         GridGraph graph;
         DynamicArray<FloorId> passages;
         int exits{};
+        bool landingPad{};
     };
     Owner<const Data> data;
     explicit Building(const Owner<Data>& owner) : data(owner) {}
     static Result<Owner<Data>> allocate(Layout);
-    static Result<Building> build(Layout, bool signs);
+    static Result<Building> build(Layout);
     friend Result<Building> materialize(const Layout&);
     friend Result<Building> generate(Map, uint32_t);
 
@@ -108,10 +124,12 @@ public:
     int passageCount() const { return data->passages.GetSize(); }
     FloorId lowerFloor(PassageId id) const { return data->passages[int(id)]; }
     int exitCount() const { return data->exits; }
+    bool hasLandingPad() const { return data->landingPad; }
     Map map() const { return data->layout.map; }
     int width() const { return data->layout.width; }
     int height() const { return data->layout.height; }
     int floors() const { return data->layout.floors; }
+    const Floor& floor(FloorId id) const { return data->layout.levels[int(id)]; }
     const auto& cells() const { return data->layout.cells; }
     const auto& wells() const { return data->layout.wells; }
     const GridGraph& graph() const { return data->graph; }
@@ -126,7 +144,7 @@ public:
         assert(p);
         return **p;
     }
-    double elevation(Point p) const { return p.level() + double(cell(p).rise) / Stairwell::risers; }
+    double elevation(Point p) const { return floor(p.floor).height + cell(p).rise * Stairwell::floorHeight / Stairwell::risers; }
     int climb(Point p, Point q) const {
         return (q.level() - p.level()) * Stairwell::risers + cell(q).rise - cell(p).rise;
     }
