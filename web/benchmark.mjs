@@ -32,7 +32,7 @@ try {
       const wasm = await createEngine();
       const session = new wasm.Session();
       try {
-        check(session.reset(1, 100, seed, 35, 35, 30, 24, 190, true, 240, 8, 100, 65, 240, 2, 3));
+        check(session.reset(1, 100, seed, 35, 35, 30, 24, 190, true, 240, 8, 100, 65, 240, 2, 3, 'cognitive'));
         check(session.play(true));
         const start = performance.now();
         for (let i = 0; i < 4; ++i) check(session.step(60));
@@ -45,7 +45,7 @@ try {
     }
     const wasm = await createEngine();
     const s = new wasm.Session();
-    check(s.reset(1, 20, 11, 0, 0, 30, 24, 190, true, 360, 8, 100, 65, 240, 2, 3));
+    check(s.reset(1, 20, 11, 0, 0, 30, 24, 190, true, 360, 8, 100, 65, 240, 2, 3, 'cognitive'));
     check(s.watch(0));
     check(s.play(true));
     for (let i = 0; i < 6; ++i) check(s.step(60));

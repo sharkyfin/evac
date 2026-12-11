@@ -1,0 +1,4 @@
+template <class T>
+constexpr bool Less<T>::operator()(const T& lhs, const T& rhs) const {
+    return lhs < rhs;
+}

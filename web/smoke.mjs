@@ -27,8 +27,9 @@ try {
     timeout: 90000,
   });
   assert.equal(await get('floors').locator('button').count(), 9);
-  assert.deepEqual(await page.locator('.choice select').evaluateAll(nodes => nodes.map(n => n.id)), ['map']);
+  assert.deepEqual(await page.locator('.choice select').evaluateAll(nodes => nodes.map(n => n.id)), ['map', 'strategy']);
   assert.equal(await page.locator('.choice button').count(), 0);
+  assert.equal(await get('strategy').inputValue(), 'cognitive');
   assert.equal(await get('research').locator('summary').textContent(), 'Информация');
   assert.equal(await get('mapSize').textContent(), '80 × 80');
   assert.equal(await get('vision').inputValue(), '24');
@@ -147,6 +148,22 @@ try {
   assert.equal(rows.length, 2);
   assert.equal(rows[1].split(',').length, rows[0].split(',').length);
   assert.match(rows[1], /,Cognitive,20,/);
+  const layoutInfo = await get('layoutInfo').textContent();
+  for (const [key, name] of [['frontier', 'Frontier'], ['reactive', 'Reactive']]) {
+    await get('strategy').selectOption(key);
+    assert.equal(await get('time').textContent(), '00:00');
+    assert.equal(await get('layoutInfo').textContent(), layoutInfo);
+    await get('alarm').click();
+    await page.waitForFunction(() => document.querySelector('#time').textContent >= '00:01');
+    await get('play').click();
+    const download = page.waitForEvent('download');
+    await get('csv').click();
+    const data = (await readFile(await (await download).path(), 'utf8')).trim().split('\n');
+    assert.equal(data.length, 2);
+    assert.equal(data[1].split(',')[2], name);
+    assert.ok(Number(data[1].split(',')[data[0].split(',').indexOf('tick')]) >= 10);
+  }
+  await get('strategy').selectOption('cognitive');
   await get('reset').click();
   assert.equal(await get('time').textContent(), '00:00');
   if (!(await get('research').evaluate((panel) => panel.open))) await get('research').locator('summary').click();
@@ -157,8 +174,13 @@ try {
   assert.equal(await get('time').textContent(), '00:00');
 
   await page.setViewportSize({ width: 360, height: 800 });
-  const [map, choice] = await Promise.all([get('map').boundingBox(), page.locator('.choice').boundingBox()]);
-  assert.ok(map.x >= choice.x && map.x + map.width <= choice.x + choice.width && choice.x + choice.width <= 360);
+  await get('map').selectOption('2');
+  await get('strategy').selectOption('reactive');
+  const [map, strategy, choice] = await Promise.all([
+    get('map').boundingBox(), get('strategy').boundingBox(), page.locator('.choice').boundingBox(),
+  ]);
+  assert.ok(map.x >= choice.x && map.x + map.width <= strategy.x &&
+    strategy.x + strategy.width <= choice.x + choice.width && choice.x + choice.width <= 360);
   const batches = await page.evaluate(async () => {
     const { default: init } = await import('/wasm/engine.mjs');
     const wasm = await init(),
@@ -173,7 +195,7 @@ try {
       if (noScene.ok || typeof noScene.code !== 'number' || !noScene.message)
         throw Error('WASM не вернул типизированную ошибку пустой сессии.');
       for (const session of [a, b]) {
-        check(session.reset(1, 10, 7, 30, 30, 40, 4, 120, true, 200, 8, 100, 65, 240, 2, 3));
+        check(session.reset(1, 10, 7, 30, 30, 40, 4, 120, true, 200, 8, 100, 65, 240, 2, 3, 'cognitive'));
         const outOfRange = session.step(-1);
         if (outOfRange.ok || typeof outOfRange.code !== 'number' || outOfRange.code === noScene.code)
           throw Error('Ошибки состояния и диапазона должны различаться.');
@@ -240,7 +262,7 @@ try {
     try {
       const observed = [];
       for (const [map, from, to] of [[1, 3, 4], [2, 7, 8]]) {
-        check(sim.reset(map, 40, 42, 100, 0, 0, 6, 120, false, 1400, 1, 100, 65, 240, 2, 3));
+        check(sim.reset(map, 40, 42, 100, 0, 0, 6, 120, false, 1400, 1, 100, 65, 240, 2, 3, 'cognitive'));
         const { levels, tiles, width, height } = check(sim.geometry());
         const at = levels[to].height, below = levels[from].height;
         if (map === 2) {
