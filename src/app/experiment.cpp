@@ -7,9 +7,9 @@ std::string csvHeader() {
     return "map,seed,strategy,initial_count,employees,visitors,strangers,selfish_percent,vision_m,fov_deg,"
            "events,V,E,limit_s,tick,evacuated,complete,total_evac_time_if_complete,mean_time_evacuated,wait_"
            "ticks,conflicts,push_attempts,pushes,replans,dijkstra,settled,walk_cost_m,cpu_time_ms,alarm_"
-           "tick,capacity,employee_percent,visitor_percent,speed_percent,max_claims,mean_claims,model_"
-           "version,actual_alarm_tick,event_script,remaining,search_cpu_ms,simulation_mode,incident_probability,incident_interval,incident_intensity,incident_scale,revisits,"
-           "generation,topology,rooms,shafts,objects,scan_ticks,explore_ticks,cycles,stalls,discoveries,los_checks,memory_pages,"
+           "tick,capacity,employee_percent,visitor_percent,speed_percent,max_claims,mean_claims,"
+           "actual_alarm_tick,event_script,remaining,search_cpu_ms,simulation_mode,incident_probability,incident_interval,incident_intensity,incident_scale,revisits,"
+           "topology,rooms,shafts,objects,scan_ticks,explore_ticks,cycles,stalls,discoveries,los_checks,memory_pages,"
            "evacuated_employees,evacuated_visitors,evacuated_strangers,bfs,expanded\n";
 }
 std::string rosterHeader() {
@@ -36,7 +36,7 @@ static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
     o << ',' << m.totalWait << ',' << n.conflicts << ',' << n.attempts << ',' << n.pushes << ',' << n.replans
       << ',' << n.dijkstra << ',' << n.settled << ',' << m.distance << ',' << ms << ','
       << c.alarmTick << ',' << c.capacity << ',' << c.employees << ',' << c.visitors << ',' << c.speedPercent
-      << ',' << n.peakClaims << ',' << (n.claimedCells ? double(n.claims) / n.claimedCells : 0.) << ",9,";
+      << ',' << n.peakClaims << ',' << (n.claimedCells ? double(n.claims) / n.claimedCells : 0.) << ',';
     if (s.state().alarm)
         o << s.state().alarmAt;
     o << ',';
@@ -53,7 +53,7 @@ static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
     o << ",realistic," << c.incidents.probability << ',' << c.incidents.interval << ','
       << c.incidents.intensity << ',' << c.incidents.scale << ',' << m.revisits;
     const auto& b = s.layout();
-    o << ',' << b.generation() << ',' << b.topologyHash() << ',' << b.rooms().GetSize() << ',' << b.wells().GetSize()
+    o << ',' << b.topologyHash() << ',' << b.rooms().GetSize() << ',' << b.wells().GetSize()
       << ',' << b.fixtures().GetSize() << ',' << m.scanTicks << ',' << m.exploreTicks << ',' << m.cycles
       << ',' << m.stalls << ',' << m.discoveries << ',' << m.sightChecks << ',' << m.memoryPages;
     for (int count : m.evacuatedByRole) o << ',' << count;

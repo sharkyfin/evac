@@ -1,11 +1,13 @@
 {
   "name": "evac-lab",
-  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "wasm": "emcmake cmake -S .. -B ../build-wasm -DCMAKE_BUILD_TYPE=Release && cmake --build ../build-wasm --target engine --parallel 4",
+    "wasm": "emcmake cmake -S .. -B ../build/wasm -DCMAKE_BUILD_TYPE=Release && cmake --build ../build/wasm --target engine --parallel 4",
+    "assets": "cmake -E copy_directory public/characters ../build/wasm/public/characters && cmake -E copy public/characters-credits.txt ../build/wasm/public/",
+    "predev": "npm run assets",
     "dev": "vite",
+    "prebuild": "npm run assets",
     "build": "vite build",
     "preview": "vite preview",
     "test": "node tests/smoke.mjs",

@@ -95,8 +95,8 @@ struct Landmark {
     int facing{}, number{};
     bool street{};
     std::optional<int> streetReference{};
+    bool twoSided{};
 };
-inline constexpr int generatorVersion = 1;
 struct GenerationConfig {
     Map map{Map::Evolution};
     uint32_t seed{42};
@@ -114,7 +114,6 @@ struct Layout {
     DynamicArray<Fixture> fixtures;
     DynamicArray<Landmark> landmarks;
     uint32_t seed{};
-    int generation{};
     int index(Point p) const;
     bool inside(Point p) const;
 };
@@ -125,7 +124,7 @@ class Building {
     SharedPtr<const Data> data;
     explicit Building(const SharedPtr<Data>& owner);
     static Result<SharedPtr<Data>> allocate(Layout);
-    static Result<Building> build(Layout);
+    static Result<Building> build(Layout, bool procedural);
     friend Result<Building> materialize(const Layout&);
     friend Result<Building> generate(GenerationConfig);
 
@@ -150,7 +149,6 @@ public:
     const DynamicArray<Landmark>& landmarks() const;
     const Landmark* landmark(Point p) const;
     uint32_t generationSeed() const;
-    int generation() const;
     uint64_t topologyHash() const;
     const GridGraph& graph() const;
     int index(Point p) const;

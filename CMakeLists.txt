@@ -60,7 +60,10 @@ if(EMSCRIPTEN)
   add_executable(engine src/app/web.cpp)
   target_link_libraries(engine PRIVATE evac_experiment)
   target_link_options(engine PRIVATE --bind --no-entry -fexceptions -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1)
-  set_target_properties(engine PROPERTIES SUFFIX ".mjs" RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/web/public/wasm")
+  set_target_properties(engine PROPERTIES
+    SUFFIX ".mjs"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/public/wasm"
+  )
 else()
   add_executable(evac src/app/main.cpp)
   target_link_libraries(evac PRIVATE evac_experiment)

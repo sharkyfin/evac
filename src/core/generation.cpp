@@ -323,7 +323,6 @@ static Result<Layout> draft(GenerationConfig config, const Archetype& type, int 
     layout.width = config.width;
     layout.height = config.height;
     layout.floors = type.floors;
-    layout.generation = generatorVersion;
     layout.seed = config.seed;
     if (auto s = layout.cells.Resize(layout.width * layout.height * layout.floors); !s)
         return std::unexpected(s.error());
@@ -348,7 +347,8 @@ Result<Building> generate(GenerationConfig config) {
     Error last{ErrorCode::InvalidTopology, "Планировка не построена."};
     for (int attempt = 0; attempt < retries; ++attempt) {
         auto layout = draft(config, type, attempt);
-        auto building = layout ? Building::build(Move(*layout)) : Result<Building>(std::unexpected(layout.error()));
+        auto building = layout ? Building::build(Move(*layout), /*procedural=*/true)
+                               : Result<Building>(std::unexpected(layout.error()));
         if (building || building.error().code != ErrorCode::InvalidTopology) return building;
         last = building.error();
     }

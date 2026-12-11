@@ -57,7 +57,6 @@ Result<Building> materialize(const Layout& layout) {
     copy.height = layout.height;
     copy.floors = layout.floors;
     copy.seed = layout.seed;
-    copy.generation = layout.generation;
     auto clone = [](auto& dst, const auto& src) -> Status {
         auto owned = src.Clone();
         if (!owned) return std::unexpected(owned.error());
@@ -71,7 +70,7 @@ Result<Building> materialize(const Layout& layout) {
     if (auto s = clone(copy.portals, layout.portals); !s) return std::unexpected(s.error());
     if (auto s = clone(copy.fixtures, layout.fixtures); !s) return std::unexpected(s.error());
     if (auto s = clone(copy.landmarks, layout.landmarks); !s) return std::unexpected(s.error());
-    return Building::build(Move(copy));
+    return Building::build(Move(copy), /*procedural=*/false);
 }
 static Status validateLayoutDimensions(const Layout& layout) {
     if (layout.map < Map::Hospital || layout.map > Map::Evolution ||
@@ -274,9 +273,9 @@ static Status validateProgram(Layout& layout) {
     return {};
 }
 
-static Status indexLandmarks(Layout& layout) {
+static Status indexLandmarks(Layout& layout, bool procedural) {
     for (int i = 0; i < layout.landmarks.GetSize(); ++i) {
-        const auto& sign = layout.landmarks[i];
+        auto& sign = layout.landmarks[i];
         if (!layout.inside(sign.at) || sign.facing < 0 || sign.facing >= 4)
             return Fail(ErrorCode::InvalidTopology, "Табличка вне планировки.");
         auto& cell = layout.cells[layout.index(sign.at)];
@@ -284,6 +283,7 @@ static Status indexLandmarks(Layout& layout) {
             return Fail(ErrorCode::InvalidTopology, "Некорректное место таблички.");
         cell.landmark = i;
         cell.exitBoard = sign.kind == LandmarkKind::Exit;
+        if (cell.exitBoard && !procedural) sign.twoSided = true;
     }
 
     auto isExit = [&](Point p) {
@@ -311,8 +311,9 @@ static Status indexLandmarks(Layout& layout) {
                 }
                 cell.landmark = layout.landmarks.GetSize();
                 cell.exitBoard = true;
-                if (auto s = layout.landmarks.Append({at, LandmarkKind::Exit, face, layout.levels[f].number,
-                                                       layout.generation != 0}); !s) return s;
+                if (auto s = layout.landmarks.Append({.at = at, .kind = LandmarkKind::Exit, .facing = face,
+                                                       .number = layout.levels[f].number, .street = procedural,
+                                                       .twoSided = !procedural}); !s) return s;
             }
     return {};
 }
@@ -325,7 +326,7 @@ Result<SharedPtr<Building::Data>> Building::allocate(Layout layout) {
     }
 }
 
-Result<Building> Building::build(Layout layout) {
+Result<Building> Building::build(Layout layout, bool procedural) {
     if (auto result = validateLayoutDimensions(layout); !result) return std::unexpected(result.error());
     if (auto result = resetCellTopology(layout); !result) return std::unexpected(result.error());
 
@@ -333,7 +334,7 @@ Result<Building> Building::build(Layout layout) {
     if (auto result = validateProgram(layout); !result) return std::unexpected(result.error());
     for (int i = 0; i < layout.wells.GetSize(); ++i)
         if (layout.wells[i].lastFloor == -1) layout.wells[i].lastFloor = layout.floors - 1;
-    if (auto s = indexLandmarks(layout); !s) return std::unexpected(s.error());
+    if (auto s = indexLandmarks(layout, procedural); !s) return std::unexpected(s.error());
 
     auto storage = allocate(Move(layout));
     if (!storage) return std::unexpected(storage.error());
@@ -408,8 +409,6 @@ const DynamicArray<Fixture>& Building::fixtures() const { return data->layout.fi
 const DynamicArray<Landmark>& Building::landmarks() const { return data->layout.landmarks; }
 
 uint32_t Building::generationSeed() const { return data->layout.seed; }
-
-int Building::generation() const { return data->layout.generation; }
 
 const GridGraph& Building::graph() const { return data->graph; }
 

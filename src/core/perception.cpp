@@ -97,14 +97,12 @@ struct Recognition {
     }
 };
 
-static bool noticesSign(const Landmark& sign, Point eye, const Condition& condition, bool dark, bool generated) {
+static bool noticesSign(const Landmark& sign, Point eye, const Condition& condition, bool dark) {
     if (dark || condition.smoke >= 2 || condition.exitBoardOff) return false;
     const int x = eye.x - sign.at.x, y = eye.y - sign.at.y;
     const int projection = x * dx[sign.facing] + y * dy[sign.facing];
-    const bool twoSidedFixture = !generated && sign.kind == LandmarkKind::Exit;
-    const bool front = twoSidedFixture || (x == 0 && y == 0) ||
+    return sign.twoSided || (x == 0 && y == 0) ||
         (projection > 0 && 4 * projection * projection >= x * x + y * y);
-    return front;
 }
 
 static Status readLocalFeatures(const Building& b, Agent& agent, Point eye, Point at,
@@ -130,7 +128,7 @@ static Status readLocalFeatures(const Building& b, Agent& agent, Point eye, Poin
     bool recognized = cell.tile == Tile::Pad && !dark && condition.smoke < 2 && sight.within(18);
     if (cell.landmark >= 0) {
         const auto& sign = b.landmarks()[cell.landmark];
-        if (noticesSign(sign, eye, condition, dark, b.generation() != 0)) {
+        if (noticesSign(sign, eye, condition, dark)) {
             const bool exit = sign.kind == LandmarkKind::Exit;
             if (sight.within(exit ? 18 : 7)) {
                 if (auto read = memory.readLandmark(cell.landmark, sign); !read) return read;

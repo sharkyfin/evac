@@ -322,7 +322,6 @@ TEST_P(BuildingMapTest, ValidatesOneHundredProceduralSeeds) {
         SCOPED_TRACE(seed);
         auto b = generate(GetParam(), seed);
         ASSERT_TRUE(b) << b.error().message;
-        EXPECT_EQ(b->generation(), generatorVersion);
         EXPECT_EQ(b->generationSeed(), seed);
         ASSERT_GT(b->rooms().GetSize(), 1);
         ASSERT_GT(b->portals().GetSize(), 0);
@@ -358,6 +357,8 @@ TEST_P(BuildingMapTest, ValidatesOneHundredProceduralSeeds) {
             const auto& sign = b->landmarks()[i];
             EXPECT_EQ(b->landmark(sign.at), &sign);
             EXPECT_EQ(sign.number, b->floor(sign.at.floor).number);
+            EXPECT_FALSE(sign.twoSided);
+            if (sign.kind == LandmarkKind::Exit) EXPECT_TRUE(sign.street);
         }
         if (seed <= 30) {
             topology.insert(b->topologyHash());

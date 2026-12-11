@@ -103,7 +103,7 @@ static void writeRoomStats(const Building& building) {
 }
 
 static Status topologyStudy() {
-    std::cout << "map,seed,generation,topology,rooms,portals,objects,shafts,exits,vertices,edges,mean_adjacent_jaccard,"
+    std::cout << "map,seed,topology,rooms,portals,objects,shafts,exits,vertices,edges,mean_adjacent_jaccard,"
                  "wall_ms,room_loops,min_room_cells,mean_room_cells,max_room_cells\n";
     for (const auto map : {Map::Hospital, Map::Bunker, Map::Evolution})
         for (unsigned seed = 1; seed <= 100; ++seed) {
@@ -120,7 +120,7 @@ static Status topologyStudy() {
                 }
             for (int i = 0; i < b->landmarks().GetSize(); ++i)
                 exits += b->landmarks()[i].kind == LandmarkKind::Exit;
-            std::cout << int(map) << ',' << seed << ',' << b->generation() << ',' << b->topologyHash() << ','
+            std::cout << int(map) << ',' << seed << ',' << b->topologyHash() << ','
                       << b->rooms().GetSize() << ',' << b->portals().GetSize() << ',' << b->fixtures().GetSize()
                       << ',' << b->wells().GetSize() << ',' << exits << ',' << b->graph().VertexCount()
                       << ',' << b->graph().EdgeCount() << ',' << similarity / pairs << ',' << wall;

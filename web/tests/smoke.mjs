@@ -212,7 +212,7 @@ try {
         if (left.sightRange !== left.radius) throw Error('Неверная дальность при нормальном освещении.');
       }
       const geometry = check(a.geometry());
-      if (geometry.schema !== 2 || !geometry.rooms.length || !geometry.portals.length || !geometry.fixtures.length ||
+      if (!geometry.rooms.length || !geometry.portals.length || !geometry.fixtures.length ||
           !geometry.landmarks.some((sign) => sign.kind === 1) || geometry.topology !== check(b.geometry()).topology)
         throw Error('Несогласованный манифест процедурной планировки.');
       if (geometry.exitBoards.length !== 1 || 'signs' in geometry || 'arrows' in geometry)

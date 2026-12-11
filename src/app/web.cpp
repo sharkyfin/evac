@@ -274,8 +274,6 @@ public:
         if (auto s = rises.Resize(b.cells().GetSize()); !s) return failure(s.error());
         if (auto s = edges.Resize(2 * b.graph().EdgeCount()); !s) return failure(s.error());
         o.set("width", b.width());
-        o.set("schema", 2);
-        o.set("generation", b.generation());
         o.set("seed", b.generationSeed());
         o.set("topology", std::to_string(b.topologyHash()));
         o.set("cellMetres", horizontalLength / 10.);
