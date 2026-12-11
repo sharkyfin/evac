@@ -6,6 +6,8 @@
 #include <gtest/gtest.h>
 #include <climits>
 #include <cstdlib>
+#include <set>
+#include <vector>
 
 using namespace evac;
 
@@ -32,6 +34,9 @@ Result<Building> fixture(int w, int h, const char* tiles, Map map = Map::Hospita
         case 'H':
             t = Tile::Pad;
             break;
+        case 'G': t = Tile::Glass; break;
+        case 'b': t = Tile::Bed; break;
+        case 'C': t = Tile::Cabinet; break;
         }
         layout.cells[i].tile = t;
     }
@@ -253,7 +258,8 @@ TEST_P(BuildingMapTest, StairTopologyAndTravelCosts) {
     auto building = generate(map, 42);
     ASSERT_TRUE(building);
     const auto& b = *building;
-    ASSERT_EQ(b.wells().GetSize(), 4);
+    EXPECT_GE(b.wells().GetSize(), map == Map::Bunker ? 1 : 2);
+    EXPECT_LE(b.wells().GetSize(), map == Map::Bunker ? 3 : map == Map::Hospital ? 4 : 5);
     for (int i = 0; i < b.wells().GetSize(); ++i)
         for (int floor = b.wells()[i].firstFloor; floor < b.wells()[i].lastFloor; ++floor) {
             const auto& well = b.wells()[i];
@@ -313,6 +319,80 @@ TEST_P(BuildingMapTest, StairTopologyAndTravelCosts) {
                 ASSERT_TRUE(a.metrics.distance == 116 && a.motion.at == (descend ? low : high));
             }
         }
+}
+
+TEST_P(BuildingMapTest, ValidatesOneHundredProceduralSeeds) {
+    std::set<uint64_t> topology;
+    std::set<int> shafts;
+    std::set<int> orientations;
+    for (unsigned seed = 1; seed <= 100; ++seed) {
+        SCOPED_TRACE(seed);
+        auto b = generate(GetParam(), seed);
+        ASSERT_TRUE(b) << b.error().message;
+        EXPECT_EQ(b->generation(), generatorVersion);
+        EXPECT_EQ(b->generationSeed(), seed);
+        ASSERT_GT(b->rooms().GetSize(), 1);
+        ASSERT_GT(b->portals().GetSize(), 0);
+        ASSERT_GT(b->fixtures().GetSize(), 0);
+        std::vector<bool> occupied(b->cells().GetSize());
+        for (int i = 0; i < b->fixtures().GetSize(); ++i) {
+            const auto& item = b->fixtures()[i];
+            ASSERT_GE(item.room, 0);
+            ASSERT_LT(item.room, b->rooms().GetSize());
+            const auto& room = b->rooms()[item.room];
+            EXPECT_EQ(item.at.floor, room.floor);
+            orientations.insert(item.facing);
+            for (int shift = 0; shift < item.width; ++shift) {
+                const Point p = item.cell(shift);
+                EXPECT_GE(p.x, room.area.left);
+                EXPECT_LT(p.x, room.area.right);
+                EXPECT_GE(p.y, room.area.top);
+                EXPECT_LT(p.y, room.area.bottom);
+                ASSERT_TRUE(b->inside(p));
+                const int index = b->index(p);
+                EXPECT_FALSE(occupied[index]);
+                occupied[index] = true;
+                EXPECT_EQ(b->cell(p).tile, item.tile);
+                EXPECT_TRUE(solid(item.tile));
+            }
+        }
+        for (int i = 0; i < b->portals().GetSize(); ++i) {
+            const auto& portal = b->portals()[i];
+            EXPECT_EQ(b->cell(portal.at).tile, Tile::Door);
+            EXPECT_EQ(portal.at.floor, b->rooms()[portal.room].floor);
+        }
+        for (int i = 0; i < b->landmarks().GetSize(); ++i) {
+            const auto& sign = b->landmarks()[i];
+            EXPECT_EQ(b->landmark(sign.at), &sign);
+            EXPECT_EQ(sign.number, b->floor(sign.at.floor).number);
+        }
+        if (seed <= 30) {
+            topology.insert(b->topologyHash());
+            shafts.insert(b->wells().GetSize());
+            auto repeated = generate(GetParam(), seed);
+            ASSERT_TRUE(repeated);
+            EXPECT_EQ(repeated->topologyHash(), b->topologyHash());
+            ASSERT_EQ(repeated->fixtures().GetSize(), b->fixtures().GetSize());
+            for (int i = 0; i < b->fixtures().GetSize(); ++i) {
+                const auto& a = b->fixtures()[i];
+                const auto& z = repeated->fixtures()[i];
+                EXPECT_TRUE(a.at.x == z.at.x && a.at.y == z.at.y && a.at.floor == z.at.floor &&
+                            a.room == z.room && a.tile == z.tile && a.width == z.width && a.facing == z.facing);
+            }
+        }
+    }
+    EXPECT_GE(topology.size(), 27u);
+    EXPECT_GE(shafts.size(), 2u);
+    EXPECT_EQ(orientations, (std::set<int>{0, 1, 2, 3}));
+}
+
+TEST(Building, GenerationBoundsRejectOversizeAndUndersize) {
+    for (const auto map : {Map::Hospital, Map::Bunker, Map::Evolution}) {
+        EXPECT_FALSE(generate({map, 7, 71, 60}));
+        EXPECT_FALSE(generate({map, 7, 128, 101}));
+        EXPECT_TRUE(generate({map, 7, 72, 60}));
+        EXPECT_TRUE(generate({map, 7, 128, 100}));
+    }
 }
 
 INSTANTIATE_TEST_SUITE_P(Maps, BuildingMapTest,
@@ -426,7 +506,7 @@ TEST(Building, RoofIsTheNinthLevelAndHasOnlyPhysicalStairConnections) {
         }
         return {};
     }));
-    EXPECT_EQ(crossings, 4);
+    EXPECT_EQ(crossings, b.wells().GetSize());
     auto reachesRoof = BFS(b.graph(), entrance);
     ASSERT_TRUE(reachesRoof && pad.Fits(b.graph().VertexCount()));
     EXPECT_TRUE(reachesRoof->visited[pad.Index()]);
@@ -486,6 +566,104 @@ TEST(Perception, ExitIdentityRequiresIndependentObservation) {
     EXPECT_FALSE(a.knowledge.recall(exit).exit);
     ASSERT_TRUE(observe(*b, world.cells, people, a, 5, cfg));
     EXPECT_TRUE(a.knowledge.recall(exit).exit);
+}
+
+TEST(Perception, OpticalRangeDistinguishesGlassLowAndTallFurniture) {
+    auto b = fixture(12, 2, "..G.b.C....E" "............");
+    ASSERT_TRUE(b);
+    WorldState world;
+    ASSERT_TRUE(world.initialize(*b));
+    Agent stranger;
+    stranger.traits.familiarity = Familiarity::Stranger;
+    stranger.motion.at = b->cell({0, 0, 0}).vertex;
+    ASSERT_TRUE(initializeKnowledge(*b, stranger));
+    auto cfg = config();
+    cfg.vision = 18;
+    EXPECT_TRUE(visible(*b, world.cells, {0, 0, 0}, {5, 0, 0}, 0, 18, 90));
+    EXPECT_FALSE(visible(*b, world.cells, {0, 0, 0}, {7, 0, 0}, 0, 18, 90));
+    ASSERT_TRUE(observe(*b, world.cells, {}, stranger, 0, cfg));
+    EXPECT_TRUE(stranger.knowledge.knows(b->cell({5, 0, 0}).vertex));
+    EXPECT_FALSE(stranger.knowledge.knows(b->cell({7, 0, 0}).vertex));
+    EXPECT_FALSE(stranger.knowledge.level.level);
+}
+
+TEST(Perception, StrangerCanSeeAnAnchorBeforeReadingItsFloorNumber) {
+    Layout layout;
+    layout.width = 20;
+    layout.height = layout.floors = 1;
+    ASSERT_TRUE(layout.levels.Append({-2, -15., FloorRole::Underground}));
+    ASSERT_TRUE(layout.cells.Resize(20));
+    layout.cells[19].tile = Tile::Exit;
+    ASSERT_TRUE(layout.landmarks.Append({{9, 0, 0}, LandmarkKind::Floor, 2, -2, false}));
+    auto b = materialize(layout);
+    ASSERT_TRUE(b) << b.error().message;
+    WorldState world;
+    ASSERT_TRUE(world.initialize(*b));
+    Agent agent;
+    agent.traits.familiarity = Familiarity::Stranger;
+    ASSERT_TRUE(initializeKnowledge(*b, agent));
+    auto cfg = config();
+    cfg.vision = 10;
+    ASSERT_TRUE(observe(*b, world.cells, {}, agent, 0, cfg));
+    EXPECT_TRUE(agent.knowledge.knows(VertexId(9)));
+    EXPECT_FALSE(agent.knowledge.level.level);
+    agent.motion.at = VertexId(4);
+    agent.motion.heading = 2;
+    ASSERT_TRUE(observe(*b, world.cells, {}, agent, 1, cfg));
+    EXPECT_FALSE(agent.knowledge.level.level);
+    agent.motion.gaze = 0;
+    ASSERT_TRUE(observe(*b, world.cells, {}, agent, 2, cfg, true));
+    EXPECT_FALSE(agent.knowledge.level.level);
+    ASSERT_TRUE(observe(*b, world.cells, {}, agent, 3, cfg));
+    EXPECT_EQ(agent.knowledge.level.level, -2);
+    EXPECT_EQ(agent.knowledge.level.source, LevelSource::Observed);
+    EXPECT_FALSE(agent.knowledge.level.street);
+    agent.knowledge.level.crossed(1);
+    EXPECT_EQ(agent.knowledge.level.level, -1);
+    EXPECT_EQ(agent.knowledge.level.source, LevelSource::Inferred);
+    ASSERT_TRUE(observe(*b, world.cells, {}, agent, 4, cfg));
+    EXPECT_EQ(agent.knowledge.level.level, -2);
+}
+
+TEST(Routing, CurrentFrontierRequestsExplicitScanThenWaitsAfterReview) {
+    auto b = fixture(3, 1, "..E");
+    ASSERT_TRUE(b);
+    Agent stranger;
+    stranger.traits.familiarity = Familiarity::Stranger;
+    ASSERT_TRUE(initializeKnowledge(*b, stranger));
+    Counters counters;
+    SearchWorkspace search;
+    auto plan = exploreFrontier(Exploration(stranger, 0, counters, search));
+    ASSERT_TRUE(plan && std::holds_alternative<Review>(*plan));
+    EXPECT_EQ(std::get<Review>(*plan), Review::Scan);
+    stranger.knowledge.reviewed(stranger.motion.at, 1);
+    plan = exploreFrontier(Exploration(stranger, 2, counters, search));
+    ASSERT_TRUE(plan && std::holds_alternative<Review>(*plan));
+    EXPECT_EQ(std::get<Review>(*plan), Review::NoFrontier);
+}
+
+TEST(Routing, VisibleUnreadLabelSurvivesACompletedGeometricScan) {
+    auto b = fixture(14, 1, ".............E");
+    ASSERT_TRUE(b);
+    WorldState world;
+    ASSERT_TRUE(world.initialize(*b));
+    Agent stranger;
+    stranger.traits.familiarity = Familiarity::Stranger;
+    ASSERT_TRUE(initializeKnowledge(*b, stranger));
+    auto cfg = config();
+    cfg.vision = 18;
+    ASSERT_TRUE(observe(*b, world.cells, {}, stranger, 0, cfg));
+    const VertexId sign(13);
+    EXPECT_TRUE(stranger.knowledge.knows(sign));
+    EXPECT_FALSE(stranger.knowledge.recall(sign).exit);
+    ASSERT_EQ(stranger.knowledge.unreadSigns.GetSize(), 1);
+    Counters counters;
+    SearchWorkspace search;
+    ASSERT_TRUE(planRoute(stranger, frontier, true, 0, counters, search));
+    EXPECT_EQ(stranger.navigation.reason, Reason::Landmark);
+    const auto& route = stranger.navigation.path().vertices;
+    ASSERT_FALSE(route.IsEmpty());
+    EXPECT_EQ(route[route.GetCount() - 1], sign);
 }
 
 TEST(Perception, OpenSidesCanBeConfirmedBeforeAnAgentReachesTheCell) {
@@ -626,7 +804,8 @@ TEST(Routing, ReplansAroundBlocksAndRespectsPartialKnowledge) {
     KnownGraph local(stranger.knowledge);
     auto reached = BFS(local, stranger.motion.at);
     ASSERT_TRUE(reached && reached->order.GetCount() == 1 && !local.EdgeData(EdgeId(0)));
-    ASSERT_TRUE(!local.point(VertexId(5)) && !local.point(VertexId(INT_MAX)));
+    EXPECT_EQ(local.bearing(stranger.motion.at, VertexId(5)), -1);
+    EXPECT_EQ(local.bearing(stranger.motion.at, VertexId(INT_MAX)), -1);
     ASSERT_TRUE(!stranger.knowledge.learn(EdgeId(4)) && !local.EdgeData(EdgeId(4)));
     // Обеим политикам известен один и тот же коридор. Frontier планирует до дальнего
     // непросмотренного поворота, Reactive выбирает ровно один соседний шаг.

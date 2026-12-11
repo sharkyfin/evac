@@ -8,7 +8,13 @@ std::string csvHeader() {
            "events,V,E,limit_s,tick,evacuated,complete,total_evac_time_if_complete,mean_time_evacuated,wait_"
            "ticks,conflicts,push_attempts,pushes,replans,bfs,dijkstra,settled,walk_cost_m,cpu_time_ms,alarm_"
            "tick,capacity,employee_percent,visitor_percent,speed_percent,max_claims,mean_claims,model_"
-           "version,actual_alarm_tick,event_script,remaining,bfs_visited,search_cpu_ms,simulation_mode,incident_probability,incident_interval,incident_intensity,incident_scale,revisits\n";
+           "version,actual_alarm_tick,event_script,remaining,bfs_visited,search_cpu_ms,simulation_mode,incident_probability,incident_interval,incident_intensity,incident_scale,revisits,"
+           "generation,topology,rooms,shafts,objects,scan_ticks,explore_ticks,cycles,stalls,discoveries,los_checks,memory_pages,"
+           "evacuated_employees,evacuated_visitors,evacuated_strangers,active_gaze,landmarks,recovery\n";
+}
+std::string rosterHeader() {
+    return "strategy,agent,spawn,heading,familiarity,model,speed_cm_s,selfish_percent,radius_m,fov_deg,exit_tick,"
+           "first_stair,first_exit,first_goal,scan_ticks,wait_ticks,explore_ticks,cycles,revisits,stalls,discoveries,last_progress,last_reason\n";
 }
 static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
     const auto& c = s.settings();
@@ -29,7 +35,7 @@ static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
     o << ',' << m.totalWait << ',' << n.conflicts << ',' << n.attempts << ',' << n.pushes << ',' << n.replans
       << ',' << n.bfs << ',' << n.dijkstra << ',' << n.settled << ',' << m.distance << ',' << ms << ','
       << c.alarmTick << ',' << c.capacity << ',' << c.employees << ',' << c.visitors << ',' << c.speedPercent
-      << ',' << n.peakClaims << ',' << (n.claimedCells ? double(n.claims) / n.claimedCells : 0.) << ",6,";
+      << ',' << n.peakClaims << ',' << (n.claimedCells ? double(n.claims) / n.claimedCells : 0.) << ",7,";
     if (s.state().alarm)
         o << s.state().alarmAt;
     o << ',';
@@ -44,7 +50,13 @@ static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
     o << ',' << m.active << ',' << n.expanded << ',';
     if (c.profileSearch) o << n.searchMs;
     o << ",realistic," << c.incidents.probability << ',' << c.incidents.interval << ','
-      << c.incidents.intensity << ',' << c.incidents.scale << ',' << m.revisits << '\n';
+      << c.incidents.intensity << ',' << c.incidents.scale << ',' << m.revisits;
+    const auto& b = s.layout();
+    o << ',' << b.generation() << ',' << b.topologyHash() << ',' << b.rooms().GetSize() << ',' << b.wells().GetSize()
+      << ',' << b.fixtures().GetSize() << ',' << m.scanTicks << ',' << m.exploreTicks << ',' << m.cycles
+      << ',' << m.stalls << ',' << m.discoveries << ',' << m.sightChecks << ',' << m.memoryPages;
+    for (int count : m.evacuatedByRole) o << ',' << count;
+    o << ',' << c.activeGaze << ',' << c.landmarks << ',' << c.recovery << '\n';
     return o.str();
 }
 std::string csvRow(const Simulation& s, double ms) {
@@ -69,13 +81,16 @@ Result<RunResult> runExperiment(const Scenario& scenario, Strategy strategy, std
         for (int i = 0; i < sim->agents().GetSize(); ++i) {
             const auto& start = scenario.population()[i];
             const auto& traits = start.traits;
-            const int evacuationTick = sim->agents()[i].metrics.evacuationTick;
+            const auto& agent = sim->agents()[i];
+            const auto& m = agent.metrics;
             *roster << strategy.name << ',' << i << ',' << start.at.Index() << ',' << start.heading << ','
                     << int(traits.familiarity) << ',' << traits.model << ',' << traits.speed << ','
                     << traits.selfishness << ',' << traits.radius << ',' << traits.angle << ',';
-            if (evacuationTick >= 0)
-                *roster << evacuationTick;
-            *roster << '\n';
+            if (m.evacuationTick >= 0) *roster << m.evacuationTick;
+            *roster << ',' << agent.knowledge.firstStair << ',' << agent.knowledge.firstExit << ',' << m.firstGoal
+                    << ',' << m.scanTicks << ',' << m.waitTicks << ',' << m.exploreTicks << ',' << m.cycles
+                    << ',' << m.revisits << ',' << m.stalls << ',' << agent.knowledge.discoveries
+                    << ',' << agent.knowledge.lastProgress << ',' << int(agent.navigation.reason) << '\n';
         }
     if (roster && !*roster)
         return Fail(ErrorCode::Io, "Ошибка записи профилей.");

@@ -5,6 +5,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(evac_core
   core/world.cpp
+  core/generation.cpp
   core/scenario.cpp
   core/events.cpp
   core/knowledge.cpp
@@ -41,6 +42,8 @@ else()
   target_link_libraries(evac PRIVATE evac_experiment)
   add_executable(evac_series app/series.cpp)
   target_link_libraries(evac_series PRIVATE evac_experiment)
+  add_executable(evac_study app/study.cpp)
+  target_link_libraries(evac_study PRIVATE evac_experiment)
   include(CTest)
   if(BUILD_TESTING)
     find_package(GTest 1.17.0 EXACT CONFIG QUIET)

@@ -46,6 +46,10 @@ Status Movement::completeTransit(Agent& agent, VertexId target) {
     if (source.tile == Tile::Flight && building.cell(to).tile == Tile::Stair) {
         auto& flow = world.passages[int(source.passage)].flow;
         flow += flow > 0 ? -1 : 1;
+        if (motion.stairEntry.Fits(building.graph().VertexCount()) && motion.stairEntry != target)
+            agent.knowledge.level.crossed(motion.stairDirection);
+        motion.stairEntry = VertexId(-1);
+        motion.stairDirection = 0;
     }
     world.cells[motion.at.Index()].occupant.reset();
     agent.metrics.distance += building.cost(from, to);
@@ -53,7 +57,22 @@ Status Movement::completeTransit(Agent& agent, VertexId target) {
     motion.at = target;
     if (telemetry) ++telemetry[target.Index()].visits;
     motion.transit.reset();
-    agent.metrics.revisits += agent.knowledge.visitedAt(target) != Memory::never;
+    auto& wayfinding = agent.navigation;
+    const unsigned slot = wayfinding.steps % 4;
+    const bool shortCycle = (wayfinding.steps >= 2 && wayfinding.recent[(wayfinding.steps - 2) % 4] == target) ||
+                            (wayfinding.steps >= 4 && wayfinding.recent[slot] == target);
+    if (shortCycle) {
+        ++agent.metrics.cycles;
+        wayfinding.recoverUntil = clock + 64;
+    }
+    wayfinding.recent[slot] = target;
+    ++wayfinding.steps;
+    const Tile destination = building.cell(to).tile;
+    wayfinding.glance = destination == Tile::Door || (source.tile == Tile::Flight && destination == Tile::Stair);
+    const bool revisiting = agent.knowledge.visitedAt(target) != Memory::never;
+    agent.metrics.revisits += revisiting;
+    if (!revisiting || wayfinding.routeReason() == Reason::ExitRoute)
+        agent.knowledge.lastProgress = clock;
     if (auto result = agent.knowledge.visit(target, clock); !result) return result;
     if (!world.alarm && building.cell(to).tile != Tile::Flight)
         motion.readyAt = clock + int(deterministicRoll(config.seed, clock, int(agent.id)) % 14);
@@ -71,6 +90,11 @@ void Movement::startTransit(Agent& agent, VertexId target, bool pushed) {
     agent.motion.blockedTicks = 0;
     const int heading = directionTo(from, to);
     if (heading >= 0) agent.motion.heading = heading;
+    agent.motion.gaze = agent.motion.heading * 2;
+    if (building.tile(agent.motion.at) == Tile::Stair && building.tile(target) == Tile::Flight) {
+        agent.motion.stairEntry = agent.motion.at;
+        agent.motion.stairDirection = stairDirection(building.cell(to));
+    }
     world.cells[target.Index()].occupant = agent.id;
 
     auto& route = agent.navigation;

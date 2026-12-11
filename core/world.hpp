@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #ifdef EVAC_LAB_SHARED_PTR
 // В обеих лабораторных есть глобальные Move, Swap и DefaultDelete.
@@ -32,7 +33,9 @@ enum class Tile {
     Flight,
     Void,
     Helipad, // Посадочная зона вертолёта отделена от клеток ожидания Pad.
-    LabBench
+    LabBench,
+    Cabinet,
+    Counter
 };
 enum class FloorId : int {};
 struct Point {
@@ -51,6 +54,7 @@ struct Cell {
     PassageId passage{-1}; // Общий идентификатор маршей и двух порогов между этажами.
     bool exitBoard{}; // Одна табличка на физический проём.
     int8_t rise{}; // Высота центра пути в подступенках над плитой своего этажа.
+    int landmark{-1};
 };
 using GridGraph = UndirectedGraph<Point, int>;
 constexpr int dx[]{1, 0, -1, 0}, dy[]{0, 1, 0, -1};
@@ -72,7 +76,7 @@ constexpr bool stair(Tile t) {
     return t == Tile::Stair || t == Tile::Flight;
 }
 constexpr bool solid(Tile t) {
-    return t == Tile::Void || t == Tile::Helipad || t == Tile::LabBench ||
+    return t == Tile::Void || t == Tile::Helipad || (t >= Tile::LabBench && t <= Tile::Counter) ||
            (t >= Tile::Wall && t <= Tile::Plant) || (t >= Tile::Sofa && t <= Tile::Shaft);
 }
 enum class FloorRole { Interior, Underground, Entrance, Roof };
@@ -83,6 +87,38 @@ struct Floor {
     int left{}, top{}, right{}, bottom{}; // Полуоткрытая область контура, Void задаёт маску.
     bool supportsPopulation() const { return role != FloorRole::Entrance && role != FloorRole::Roof; }
 };
+struct Rect { int left{}, top{}, right{}, bottom{}; };
+enum class RoomKind {
+    Ward, Treatment, Reception, Staff, Waiting, Supply, Sanitary,
+    Laboratory, Command, Technical, Bunks, Checkpoint,
+    Office, OpenOffice, Meeting, Lounge, Kitchen
+};
+struct Room { FloorId floor; Rect area; RoomKind kind; };
+struct Portal { int room{}, corridor{}; Point at; };
+struct Fixture {
+    int room{};
+    Point at;
+    Tile tile{};
+    int width{1}, facing{};
+    bool alongY() const { return facing % 2 != 0; }
+    Point cell(int offset) const {
+        return {at.x + (alongY() ? 0 : offset), at.y + (alongY() ? offset : 0), at.floor};
+    }
+};
+enum class LandmarkKind { Exit, Floor, Roof };
+struct Landmark {
+    Point at;
+    LandmarkKind kind;
+    int facing{}, number{};
+    bool street{};
+    std::optional<int> streetReference{};
+};
+inline constexpr int generatorVersion = 1;
+struct GenerationConfig {
+    Map map{Map::Evolution};
+    uint32_t seed{42};
+    int width{}, height{};
+};
 // Планировка принадлежит редактору до построения графа.
 struct Layout {
     Map map{};
@@ -90,6 +126,12 @@ struct Layout {
     DynamicArray<Cell> cells;
     DynamicArray<Stairwell> wells;
     DynamicArray<Floor> levels;
+    DynamicArray<Room> rooms;
+    DynamicArray<Portal> portals;
+    DynamicArray<Fixture> fixtures;
+    DynamicArray<Landmark> landmarks;
+    uint32_t seed{};
+    int generation{};
     int index(Point p) const { return (p.level() * height + p.y) * width + p.x; }
     bool inside(Point p) const {
         return p.x >= 0 && p.x < width && p.y >= 0 && p.y < height && p.level() >= 0 && p.level() < floors;
@@ -116,7 +158,7 @@ class Building {
     static Result<Owner<Data>> allocate(Layout);
     static Result<Building> build(Layout);
     friend Result<Building> materialize(const Layout&);
-    friend Result<Building> generate(Map, uint32_t);
+    friend Result<Building> generate(GenerationConfig);
 
 public:
     Building(const Building&) noexcept = default;
@@ -132,6 +174,14 @@ public:
     const Floor& floor(FloorId id) const { return data->layout.levels[int(id)]; }
     const auto& cells() const { return data->layout.cells; }
     const auto& wells() const { return data->layout.wells; }
+    const auto& rooms() const { return data->layout.rooms; }
+    const auto& portals() const { return data->layout.portals; }
+    const auto& fixtures() const { return data->layout.fixtures; }
+    const auto& landmarks() const { return data->layout.landmarks; }
+    const Landmark* landmark(Point p) const;
+    uint32_t generationSeed() const { return data->layout.seed; }
+    int generation() const { return data->layout.generation; }
+    uint64_t topologyHash() const;
     const GridGraph& graph() const { return data->graph; }
     int index(Point p) const { return data->layout.index(p); }
     bool inside(Point p) const { return data->layout.inside(p); }
@@ -167,6 +217,8 @@ public:
 // Принимает ещё не индексированную планировку, возвращает проверенную связную топологию.
 [[nodiscard]] Result<Building> materialize(const Layout& layout);
 [[nodiscard]] Result<Building> generate(Map map, uint32_t seed);
+[[nodiscard]] Result<Building> generate(GenerationConfig);
+inline constexpr int maximumVision = 24;
 enum class SimulationMode { Realistic };
 struct IncidentSettings {
     int probability{65}; // Проценты за интервал.
@@ -178,9 +230,10 @@ struct Config {
     IncidentSettings incidents;
     Map map{Map::Evolution};
     uint32_t seed{42};
-    int people{200}, employees{35}, visitors{35}, selfish{30}, vision{6}, fov{120};
+    int people{200}, employees{35}, visitors{35}, selfish{30}, vision{18}, fov{120};
     int limit{6000}, alarmTick{100}, capacity{8}, speedPercent{100};
     bool hazards{true}, profileSearch{};
+    bool activeGaze{true}, landmarks{true}, recovery{true};
 };
 [[nodiscard]] Status validate(const Config& c);
 // Выбор по ключу не расходует последовательности генерации событий и населения.

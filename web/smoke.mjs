@@ -48,7 +48,7 @@ try {
   await get('research').locator('summary').click();
   await get('eventButton').click();
   await get('eventType').selectOption('5');
-  const center = await get('target').locator('option').filter({ hasText: '(40, 40)' }).getAttribute('value');
+  const center = await get('target').locator('option').first().getAttribute('value');
   await get('target').selectOption(center);
   await get('eventForm').locator('button.primary').click();
   await page.getByRole('button', { name: 'Этаж 9', exact: true }).click();
@@ -145,6 +145,12 @@ try {
   assert.equal(await get('mode').isEnabled(), true);
   assert.equal(await get('compareToggle').getAttribute('aria-pressed'), 'false');
   assert.equal(await get('time').textContent(), '00:00');
+  if (!(await get('research').evaluate((panel) => panel.open))) await get('research').locator('summary').click();
+  assert.match(await get('layoutInfo').textContent(), /Seed 42.*помещений [1-9]/u);
+  await get('regenerate').click();
+  assert.match(await get('layoutInfo').textContent(), /Seed 43.*лестниц [1-3]/u);
+  assert.equal(await page.getByRole('button', { name: 'Этаж −1', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await get('time').textContent(), '00:00');
 
   await page.setViewportSize({ width: 360, height: 800 });
   const [toggle, mode, choice] = await Promise.all([
@@ -175,6 +181,9 @@ try {
         check(session.alarm());
       }
       const geometry = check(a.geometry());
+      if (geometry.schema !== 2 || !geometry.rooms.length || !geometry.portals.length || !geometry.fixtures.length ||
+          !geometry.landmarks.some((sign) => sign.kind === 1) || geometry.topology !== check(b.geometry()).topology)
+        throw Error('Несогласованный манифест процедурной планировки.');
       if (geometry.exitBoards.length !== 1 || 'signs' in geometry || 'arrows' in geometry)
         throw Error('Бункер должен иметь одну табличку над наружным выходом.');
       if (geometry.levels.map(({ number }) => number).join() !== '-3,-2,-1,0,1')

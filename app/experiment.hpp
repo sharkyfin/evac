@@ -20,5 +20,6 @@ struct RunResult {
 // Время CPU охватывает только такты. При передаче потока выгружает исходные профили и время выхода.
 [[nodiscard]] Result<RunResult> runExperiment(const Scenario&, Strategy, std::ostream* roster = nullptr);
 std::string csvHeader();
+std::string rosterHeader();
 std::string csvRow(const Simulation&, double cpuMs);
 } // namespace evac

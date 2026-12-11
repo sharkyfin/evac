@@ -5,6 +5,28 @@
 
 namespace evac {
 enum class Observation { Never, Current, Stale };
+enum class LevelSource { Unknown, Observed, Inferred, Prior };
+struct LevelBelief {
+    std::optional<int> level, street;
+    LevelSource source{LevelSource::Unknown};
+    int confidence{};
+
+    void read(int value, bool atStreet, LevelSource origin = LevelSource::Observed) {
+        level = value;
+        if (atStreet) street = value;
+        source = origin;
+        confidence = 100;
+    }
+    void crossed(int direction) {
+        if (!level || !direction) return;
+        *level += direction;
+        source = LevelSource::Inferred;
+        if (confidence > 40) confidence -= 10;
+    }
+    int towardsStreet() const {
+        return level && street ? (*street > *level) - (*street < *level) : 0;
+    }
+};
 
 struct Memory {
     static constexpr uint16_t never = UINT16_MAX; // Максимум 36 000 тактов на прогон.
@@ -12,6 +34,7 @@ struct Memory {
     uint16_t inspected : 4 = 0, smoke : 2 = 0;
     bool known : 1 = false, forbidden : 1 = false, exit : 1 = false, flight : 1 = false, pad : 1 = false;
     bool landing : 1 = false, crowded : 1 = false, arrival : 1 = false;
+    bool up : 1 = false, down : 1 = false;
     Observation freshness(int tick) const {
         if (observed == never) return Observation::Never;
         return tick - observed < 300 ? Observation::Current : Observation::Stale;
@@ -27,6 +50,7 @@ class PagedArray {
     struct Page { T values[PageSize]{}; };
     struct Group { UniquePtr<Page> pages[fanout]; };
     DynamicArray<UniquePtr<Group>> groups;
+    int pages{};
 
 public:
     [[nodiscard]] Status Size(int size) {
@@ -39,6 +63,7 @@ public:
         const auto& page = group->pages[index / PageSize % fanout];
         return page ? page->values[index % PageSize] : empty;
     }
+    int allocatedPages() const { return pages; }
     [[nodiscard]] Result<T*> edit(int index) {
         auto& group = groups[index / span];
         if (!group) {
@@ -51,6 +76,7 @@ public:
             auto values = MakeUnique<Page>();
             if (!values) return std::unexpected(values.error());
             page = Move(*values);
+            ++pages;
         }
         return &page->values[index % PageSize];
     }
@@ -63,10 +89,19 @@ class Knowledge {
     PagedArray<Memory, 32> nodes;
     PagedArray<uint8_t, 64> edges;
     int vertices{}, links{};
+    struct Review { VertexId at{-1}; int until{}; };
+    Review reviews[16]{};
+    unsigned reviewCursor{};
     [[nodiscard]] Result<Memory*> edit(VertexId);
 
 public:
     DynamicArray<VertexId> visible;
+    DynamicArray<int> readSigns;
+    struct UnreadSign { int id; VertexId at; };
+    DynamicArray<UnreadSign> unreadSigns;
+    LevelBelief level;
+    int firstStair{-1}, firstExit{-1}, discoveries{}, lastProgress{};
+    int64_t sightChecks{};
     int lastObservationTick{-1}, exits{};
     int crowd[4]{};
     bool mapChanged{true}, hazardsChanged{};
@@ -81,6 +116,12 @@ public:
     [[nodiscard]] Status visit(VertexId, int tick);
     [[nodiscard]] Status avoid(VertexId, int until);
     [[nodiscard]] Status inspect(VertexId, uint8_t directions);
+    [[nodiscard]] Status readLandmark(int id, const Landmark&);
+    [[nodiscard]] Status noticeLandmark(int id, VertexId at);
+    bool canApproachLandmark(VertexId, int tick) const;
+    [[nodiscard]] Status seeStair(VertexId, bool up, int tick);
+    bool frontier(VertexId, int tick) const;
+    void reviewed(VertexId, int tick);
     Memory recall(VertexId) const;
     bool knows(VertexId v) const { return v.Fits(vertices) && (staff || nodes.read(v.Index()).known); }
     bool knows(EdgeId e) const;
@@ -89,5 +130,6 @@ public:
     uint16_t observedAt(VertexId v) const { return v.Fits(vertices) ? nodes.read(v.Index()).observed : Memory::never; }
     uint16_t visitedAt(VertexId v) const { return v.Fits(vertices) ? nodes.read(v.Index()).visited : Memory::never; }
     int vertexCount() const { return vertices; }
+    int allocatedPages() const { return nodes.allocatedPages() + edges.allocatedPages(); }
 };
 } // namespace evac

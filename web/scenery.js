@@ -2,7 +2,7 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { FloorRole } from './levels.js';
+import { FloorRole, floorLabel } from './levels.js';
 
 const cube = new T.BoxGeometry(),
   ball = new T.IcosahedronGeometry(1, 0);
@@ -587,15 +587,16 @@ function facade(b, floor) {
         panel(x - span / 2, 2.28, 0.07, 0.13, H - 0.43, 0.16, trim);
         if (b.map === 2) panel(x, 3.27, 0.08, span, 0.09, 0.08, trim);
       }
-      if (!floor && !alongX && (side < 0 || b.map === 0)) {
-        panel(cz, 1.82, 0.2, 5.8, 3.64, 0.4, '#263f4e');
-        panel(cz, 3.75, 0.8, 7.5, 0.3, 2.5, trim);
-        for (const x of [-2.5, 0, 2.5]) panel(cz + x, 1.82, 0.45, 0.13, 3.64, 0.15, trim);
-      }
+      if (!alongX)
+        for (const { at: [x, z, f], kind } of b.landmarks) {
+          if (kind !== 0 || f !== floor || x !== (side < 0 ? 0 : b.width - 1)) continue;
+          panel(z, 1.33, 0.2, 1.0, 2.66, 0.4, '#263f4e');
+          panel(z, 2.8, 0.8, 2.05, 0.18, 1.5, trim);
+        }
     }
   return parts.finish();
 }
-const equipmentTile = { desk: 3, bed: 4, crate: 5, plant: 6, labBench: 19 };
+const equipmentTile = { desk: 3, bed: 4, crate: 5, plant: 6, labBench: 19, cabinet: 20, counter: 21, sofa: 12, table: 13 };
 
 function equipmentBase(p, x, z, width, finish) {
   for (const side of [-1, 1])
@@ -624,13 +625,14 @@ function officeWorkstation(p, x, z, width) {
   p.part(x - width * 0.18, 0.65, z + 0.43, 0.43, 0.5, 0.08, '#577383');
 }
 
-function equippedHospitalBed(p, x, z, width) {
+function equippedHospitalBed(p, x, z, width, clinical) {
   equipmentBase(p, x, z, width, '#b0c9c4');
   p.part(x, 0.94, z, width, 0.21, 0.85, '#e1e9e2');
   p.part(x - width * 0.27, 1.09, z, width * 0.31, 0.12, 0.65, '#f3eadc');
   p.part(x + width * 0.16, 1.07, z, width * 0.55, 0.08, 0.82, '#73abae');
   const head = x - width * 0.39;
   p.part(head, 1.08, z, 0.09, 0.64, 0.84, '#b0c9c4');
+  if (!clinical) return;
   const monitor = head + 0.11;
   p.part(monitor, 1.35, z + 0.26, 0.06, 0.34, 0.09, '#96b5bc');
   equipmentDisplay(p, monitor, 1.67, z + 0.25, 0.39, 0.34, '#d1dedc', '#294a55');
@@ -669,17 +671,62 @@ function pottedPlant(p, x, z) {
       0.38, 0.48, 0.34, j % 2 ? '#50795a' : '#6d8957', ball);
 }
 
-function drawFixture(p, tile, x, z, paired) {
-  const width = paired ? 1.85 : 0.9, center = paired ? x + 0.5 : x;
+function seatedFurniture(p, x, z, width, sofa) {
+  if (sofa) {
+    p.part(x, 0.38, z, width, 0.68, 0.86, '#a98b71');
+    p.part(x, 0.82, z - 0.31, width, 0.57, 0.23, '#b8a187');
+  } else {
+    equipmentBase(p, x, z, width, '#a88e75');
+    p.part(x, 0.87, z, width * 0.46, 0.032, 0.35, '#6d7f7d');
+  }
+}
+
+function cabinet(p, x, z) {
+  p.part(x, 1.24, z, 0.82, 2.48, 0.75, '#677d79');
+  for (const offset of [-0.19, 0.19]) {
+    p.part(x + offset, 1.28, z + 0.38, 0.36, 2.29, 0.035, '#879893');
+    p.part(x + offset * 0.27, 1.17, z + 0.41, 0.035, 0.25, 0.035, '#d6d3bc');
+  }
+}
+
+function counter(p, x, z, width) {
+  p.part(x, 0.51, z, width - 0.08, 1.02, 0.72, '#778d90');
+  p.part(x, 1.06, z, width, 0.11, 0.86, '#b3c4c0');
+  p.part(x, 1.155, z + 0.12, width * 0.42, 0.075, 0.33, '#526c75');
+}
+
+function drawFixture(p, tile, center, z, width, clinical) {
   switch (tile) {
     case equipmentTile.desk: officeWorkstation(p, center, z, width); break;
-    case equipmentTile.bed: equippedHospitalBed(p, center, z, width); break;
+    case equipmentTile.bed: equippedHospitalBed(p, center, z, width, clinical); break;
     case equipmentTile.labBench: laboratoryBench(p, center, z, width); break;
+    case equipmentTile.cabinet: cabinet(p, center, z); break;
+    case equipmentTile.counter: counter(p, center, z, width); break;
+    case equipmentTile.sofa: seatedFurniture(p, center, z, width, true); break;
+    case equipmentTile.table: seatedFurniture(p, center, z, width, false); break;
     case equipmentTile.crate:
-      p.part(x, 0.53, z, 0.9, 1.02, 0.92, '#939281');
-      p.part(x, 0.62, z, 0.95, 0.08, 0.96, '#696f68');
+      p.part(center, 0.53, z, 0.9, 1.02, 0.92, '#939281');
+      p.part(center, 0.62, z, 0.95, 0.08, 0.96, '#696f68');
       break;
-    case equipmentTile.plant: pottedPlant(p, x, z); break;
+    case equipmentTile.plant: pottedPlant(p, center, z); break;
+  }
+}
+
+function drawFloorFixtures(parts, layout, floor) {
+  for (const { at: [x, z, f], tile, width, facing } of layout.fixtures) {
+    if (f !== floor) continue;
+    const vertical = facing % 2 !== 0;
+    const offset = (width - 1) / 2;
+    const centerX = x + (vertical ? 0 : offset), centerZ = z + (vertical ? offset : 0);
+    const angle = facing * Math.PI / 2;
+    const cos = [1, 0, -1, 0][facing], sin = [0, 1, 0, -1][facing];
+    const oriented = {
+      part(px, y, pz, w, h, d, color, shape, opacity, yaw = 0, pitch = 0) {
+        parts.part(centerX + px * cos + pz * sin, y, centerZ - px * sin + pz * cos,
+          w, h, d, color, shape, opacity, angle + yaw, pitch);
+      },
+    };
+    drawFixture(oriented, tile, 0, 0, width - 0.12, layout.map === 0);
   }
 }
 // Один и тот же разрез показывает исходящий марш и марш в проёме нижней плиты.
@@ -774,6 +821,8 @@ function floorModel(b, f) {
     base = f * w * h;
   const { left, top, right, bottom, role } = b.levels[f];
   const roof = role === FloorRole.Roof;
+  const doors = new Set(b.portals.filter(({ at }) => at[2] === f).map(({ at: [x, y] }) => y * w + x));
+  drawFloorFixtures(p, b, f);
   for (const well of b.wells)
     if (f >= well[3] && f <= well[4]) stairOpening(p, b, well, f);
   for (let y = top; y < bottom; y++)
@@ -812,20 +861,6 @@ function floorModel(b, f) {
           p.part(x, height + 0.025, y, 1.005, 0.06, 1.005, '#e1d8c8');
           p.part(x, 0.15, y, 1.02, 0.23, 1.02, '#8f8980');
         }
-      } else if ((t >= equipmentTile.desk && t <= equipmentTile.plant) || t === equipmentTile.labBench) {
-        const canPair = t === equipmentTile.desk || t === equipmentTile.bed || t === equipmentTile.labBench;
-        if (canPair && x > left && b.tiles[idx - 1] === t) continue;
-        drawFixture(p, t, x, y, canPair && x + 1 < right && b.tiles[idx + 1] === t);
-      } else if (t === 12) {
-        p.part(x, 0.36, y, 0.99, 0.63, 0.87, '#a38267');
-        p.part(x, 0.82, y - 0.33, 0.99, 0.63, 0.23, '#b19175');
-      } else if (t === 13) {
-        p.part(x, 0.45, y, 0.23, 0.9, 0.42, '#625f5a');
-        p.part(x, 0.93, y, 1, 0.16, 1.3, '#9b795a');
-        for (const side of [-1, 1]) {
-          p.part(x, 0.43, y + side * 0.49, 0.57, 0.13, 0.43, '#6e7770');
-          p.part(x, 0.68, y + side * 0.66, 0.57, 0.5, 0.1, '#76817b');
-        }
       } else if (t === 14) {
         p.part(x, 1, y, 1, 2, 1, '#797c7c');
         for (const side of [-1, 1]) p.part(x + side * 0.18, 0.94, y + 0.51, 0.34, 1.7, 0.035, '#aaaead');
@@ -833,23 +868,26 @@ function floorModel(b, f) {
       } else if (t === 8) {
         for (const offset of [-0.25, 0, 0.25]) p.part(x + offset, 0.02, y, 0.09, 0.04, 0.86, '#e1bd6e');
       } else if (t === 7) {
-        for (let s of [-1, 1]) p.part(x + s * 0.46, 0.9, y, 0.06, 1.8, 0.22, '#977e64');
-        p.part(x, 1.78, y, 1, 0.13, 0.22, '#aa8c70');
+        const acrossX = doors.has(y * w + x);
+        for (const s of [-1, 1])
+          p.part(x + (acrossX ? 0 : s * 0.46), 0.9, y + (acrossX ? s * 0.46 : 0),
+            acrossX ? 0.22 : 0.06, 1.8, acrossX ? 0.06 : 0.22, '#977e64');
+        p.part(x, 1.78, y, acrossX ? 0.22 : 1, 0.13, acrossX ? 1 : 0.22, '#aa8c70');
       }
     }
   return p.finish();
 }
-const boardFace = new T.PlaneGeometry(1.02, 0.3);
+const boardFace = new T.PlaneGeometry(1, 1);
 const unlitBoard = new T.MeshBasicMaterial({ color: '#283134' });
-let illuminatedBoard;
+const signMaterials = new Map();
 
-function exitBoardMaterial() {
-  if (illuminatedBoard) return illuminatedBoard;
+function signMaterial(text, exit) {
+  if (signMaterials.has(text)) return signMaterials.get(text);
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 76;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#075440';
+  ctx.fillStyle = exit ? '#075440' : '#273b51';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.strokeStyle = '#e0f9ee';
   ctx.lineWidth = 3;
@@ -858,36 +896,37 @@ function exitBoardMaterial() {
   ctx.font = 'bold 34px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('ВЫХОД', 128, 40);
+  ctx.fillText(text, 128, 40, 232);
   const texture = new T.CanvasTexture(canvas);
   texture.colorSpace = T.SRGBColorSpace;
-  illuminatedBoard = new T.MeshBasicMaterial({ map: texture, toneMapped: false });
-  return illuminatedBoard;
+  const material = new T.MeshBasicMaterial({ map: texture, toneMapped: false });
+  signMaterials.set(text, material);
+  return material;
 }
 
-function buildExitBoards(layout, floor, deck) {
-  const boards = new Map();
-  const area = layout.width * layout.height;
-  const brackets = new Parts();
-  for (const index of layout.exitBoards) {
-    if (Math.floor(index / area) !== floor) continue;
-    const x = index % layout.width, z = Math.floor((index % area) / layout.width);
-    const { left, right } = layout.levels[floor];
-    const sideWall = x === left || x === right - 1;
-    const y = 2.2;
-    brackets.part(x, y, z, sideWall ? 0.13 : 1.08, 0.34, sideWall ? 1.08 : 0.13, '#243137');
-    const faces = [-1, 1].map((side) => {
-      const face = new T.Mesh(boardFace, exitBoardMaterial());
-      const offset = side * 0.071;
-      face.position.set(x + (sideWall ? offset : 0), y, z + (sideWall ? 0 : offset));
-      face.rotation.y = (sideWall ? Math.PI / 2 : 0) + (side < 0 ? Math.PI : 0);
-      deck.add(face);
-      return face;
-    });
-    boards.set(index, faces);
+function buildLandmarks(layout, floor, deck) {
+  const exitBoards = new Map(), frames = new Parts();
+  for (const { at: [x, z, f], kind, facing, number, street, streetReference } of layout.landmarks) {
+    if (f !== floor) continue;
+    const exit = kind === 0;
+    const floorText = floorLabel({ number });
+    const text = exit ? (street ? 'ВЫХОД · УЛИЦА' : 'ВЫХОД')
+      : kind === 2 ? 'КРЫША · ' + floorText
+      : streetReference === undefined ? 'ЭТАЖ ' + floorText : `${floorText} · УЛИЦА ${streetReference}`;
+    const acrossX = facing % 2 === 0, width = exit || streetReference !== undefined ? 1.28 : 0.95;
+    const y = exit ? 2.2 : 2.34;
+    frames.part(x, y, z, acrossX ? 0.12 : width, 0.32, acrossX ? width : 0.12, '#293742');
+    const material = signMaterial(text, exit);
+    const face = new T.Mesh(boardFace, material);
+    face.userData.lit = material;
+    face.scale.set(width, 0.3, 1);
+    face.position.set(x + [0.064, 0, -0.064, 0][facing], y, z + [0, 0.064, 0, -0.064][facing]);
+    face.rotation.y = [Math.PI / 2, 0, -Math.PI / 2, Math.PI][facing];
+    deck.add(face);
+    exitBoards.set((f * layout.height + z) * layout.width + x, [face]);
   }
-  deck.add(brackets.finish());
-  return boards;
+  deck.add(frames.finish());
+  return exitBoards;
 }
 
 function findHelipad(b, floor) {
@@ -1035,7 +1074,7 @@ export class Scenery {
         this.stack.add(shell);
       }
       if (f === this.roofFloor) this.roofHelicopter = addRoofHelicopter(deck, helipad);
-      return { deck, shell, exitBoards: buildExitBoards(b, f, deck) };
+      return { deck, shell, exitBoards: buildLandmarks(b, f, deck) };
     });
     if (this.overviewHelipad)
       this.chopper.scale.setScalar(this.roofHelicopter.scale.y * this.overviewHelipad.scale);
@@ -1167,6 +1206,7 @@ export class Scenery {
     if (flags.sight)
       for (const at of detail.visible)
         if (this.onCut(at)) parts.part(at[0], this.surface(at) + 0.17, at[1], 0.86, 0.05, 0.86, '#9b95e2', cube, 0.52);
+    if (flags.cone) this.drawGazeSector(detail);
     if (flags.path) {
       this.drawTrail(detail.route, 0x985af1, 0.47);
       for (const at of detail.route)
@@ -1182,10 +1222,25 @@ export class Scenery {
     if (target && this.onCut(target))
       parts.part(target[0], this.surface(target) + 0.52, target[1], 0.56, 0.56, 0.56, '#ffd083', ball);
   }
+  drawGazeSector(detail) {
+    const at = detail.route[0];
+    if (!at || !this.onCut(at)) return;
+    const [x, z] = at, y = this.surface(at) + 0.27;
+    const radius = detail.radius / this.b.cellMetres;
+    const center = detail.gaze * Math.PI / 4, arc = detail.angle * Math.PI / 180;
+    const edge = (step) => {
+      const direction = center - arc / 2 + arc * step / 24;
+      return [x + radius * Math.cos(direction), y, z + radius * Math.sin(direction)];
+    };
+    const geometry = [];
+    if (detail.angle < 360) geometry.push(x, y, z, ...edge(0), x, y, z, ...edge(24));
+    for (let i = 0; i < 24; ++i) geometry.push(...edge(i), ...edge(i + 1));
+    this.highlight.add(lines(geometry, 0x7dbad3, 0.6));
+  }
   addHazardLayers(parts, snapshot) {
     const boards = this.levels[this.floor].exitBoards;
     for (const faces of boards.values())
-      for (const face of faces) face.material = exitBoardMaterial();
+      for (const face of faces) face.material = snapshot.dark[this.floor] ? unlitBoard : face.userData.lit;
     for (const [x, z, floor, type, smoke, exitBoardOff] of snapshot.hazards) {
       const at = [x, z, floor];
       if (!this.onCut(at)) continue;

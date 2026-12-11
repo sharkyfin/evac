@@ -1,5 +1,6 @@
 #include "experiment.hpp"
 #include <emscripten/bind.h>
+#include <emscripten/heap.h>
 #include <algorithm>
 #include <new>
 #include <climits>
@@ -244,26 +245,41 @@ public:
         const auto* building = layout();
         if (!building) return failure(missingScene);
         const auto& b = *building;
-        auto o = val::object(), tiles = val::array(), edges = val::array(),
-             rises = val::array(), exitBoards = val::array(), wells = val::array(), levels = val::array();
+        auto o = val::object(), exitBoards = val::array(), wells = val::array(), levels = val::array();
+        DynamicArray<uint8_t> tiles, rises;
+        DynamicArray<uint32_t> edges;
+        if (b.graph().EdgeCount() > INT_MAX / 2)
+            return failure({ErrorCode::Overflow, "Слишком много рёбер для снимка."});
+        if (auto s = tiles.Resize(b.cells().GetSize()); !s) return failure(s.error());
+        if (auto s = rises.Resize(b.cells().GetSize()); !s) return failure(s.error());
+        if (auto s = edges.Resize(2 * b.graph().EdgeCount()); !s) return failure(s.error());
         o.set("width", b.width());
+        o.set("schema", 2);
+        o.set("generation", b.generation());
+        o.set("seed", b.generationSeed());
+        o.set("topology", std::to_string(b.topologyHash()));
+        o.set("cellMetres", horizontalLength / 10.);
         o.set("height", b.height());
         o.set("floors", b.floors());
         o.set("map", int(b.map()));
         for (int i = 0; i < b.cells().GetSize(); ++i) {
-            tiles.set(i, int(b.cells()[i].tile));
-            rises.set(i, b.cells()[i].rise);
+            tiles[i] = uint8_t(b.cells()[i].tile);
+            rises[i] = uint8_t(b.cells()[i].rise);
             if (b.cells()[i].exitBoard) exitBoards.call<void>("push", i);
         }
         auto s = b.graph().ForEachEdge([&](EdgeId e, VertexId a, VertexId z) -> Status {
-            edges.set(e.Index() * 2, b.index(b.point(a)));
-            edges.set(e.Index() * 2 + 1, b.index(b.point(z)));
+            edges[e.Index() * 2] = uint32_t(b.index(b.point(a)));
+            edges[e.Index() * 2 + 1] = uint32_t(b.index(b.point(z)));
             return {};
         });
         if (!s)
             return failure(s.error());
-        o.set("tiles", tiles);
-        o.set("edges", edges);
+        auto copy = [](const auto& data) {
+            return data.IsEmpty() ? val::array()
+                : val(emscripten::typed_memory_view(data.GetSize(), &data[0])).call<val>("slice");
+        };
+        o.set("tiles", copy(tiles));
+        o.set("edges", copy(edges));
         for (int i = 0; i < b.wells().GetSize(); ++i) {
             const auto& well = b.wells()[i];
             auto v = val::array();
@@ -275,7 +291,7 @@ public:
             wells.set(i, v);
         }
         o.set("wells", wells);
-        o.set("rises", rises);
+        o.set("rises", copy(rises));
         o.set("exitBoards", exitBoards);
         for (int i = 0; i < b.floors(); ++i) {
             const auto& floor = b.floor(FloorId(i));
@@ -290,11 +306,48 @@ public:
             levels.set(i, v);
         }
         o.set("levels", levels);
+        auto rooms = val::array(), portals = val::array(), fixtures = val::array(), landmarks = val::array();
+        for (int i = 0; i < b.rooms().GetSize(); ++i) {
+            const auto& room = b.rooms()[i];
+            auto row = val::object();
+            row.set("floor", int(room.floor));
+            row.set("kind", int(room.kind));
+            row.set("left", room.area.left); row.set("top", room.area.top);
+            row.set("right", room.area.right); row.set("bottom", room.area.bottom);
+            rooms.set(i, row);
+        }
+        for (int i = 0; i < b.portals().GetSize(); ++i) {
+            const auto& door = b.portals()[i];
+            auto row = val::object();
+            row.set("at", point(door.at));
+            row.set("room", door.room);
+            row.set("corridor", door.corridor);
+            row.set("facing", door.at.x < b.rooms()[door.room].area.left ? 0 : 2);
+            portals.set(i, row);
+        }
+        for (int i = 0; i < b.fixtures().GetSize(); ++i) {
+            const auto& item = b.fixtures()[i];
+            auto row = val::object();
+            row.set("at", point(item.at)); row.set("room", item.room);
+            row.set("tile", int(item.tile)); row.set("width", item.width); row.set("facing", item.facing);
+            fixtures.set(i, row);
+        }
+        for (int i = 0; i < b.landmarks().GetSize(); ++i) {
+            const auto& sign = b.landmarks()[i];
+            auto row = val::object();
+            row.set("at", point(sign.at)); row.set("kind", int(sign.kind));
+            row.set("number", sign.number); row.set("facing", sign.facing); row.set("street", sign.street);
+            if (sign.streetReference) row.set("streetReference", *sign.streetReference);
+            landmarks.set(i, row);
+        }
+        o.set("rooms", rooms); o.set("portals", portals);
+        o.set("fixtures", fixtures); o.set("landmarks", landmarks);
         o.set("risers", Stairwell::risers);
         o.set("stairRun", Stairwell::run);
         o.set("floorHeight", Stairwell::floorHeight);
         return answer(o);
     }
+    double memoryBytes() const { return double(emscripten_get_heap_size()); }
     val summary(int mode) const {
         if (!hasRun(mode)) return failure(missingRun);
         const auto& sim = *runs[mode].sim;
@@ -442,6 +495,17 @@ public:
         o.set("replannedAt", a.navigation.replannedAt);
         o.set("revisits", a.metrics.revisits);
         o.set("exits", a.knowledge.exits);
+        o.set("gaze", a.motion.gaze < 0 ? a.motion.heading * 2 : a.motion.gaze);
+        const auto& belief = a.knowledge.level;
+        if (belief.level) o.set("levelBelief", *belief.level);
+        if (belief.street) o.set("streetBelief", *belief.street);
+        o.set("levelSource", int(belief.source));
+        o.set("levelConfidence", belief.confidence);
+        o.set("lastProgress", a.knowledge.lastProgress);
+        auto read = val::array();
+        for (int i = 0; i < a.knowledge.readSigns.GetSize(); ++i)
+            read.set(i, a.knowledge.readSigns[i]);
+        o.set("readSigns", read);
         o.set("angle", a.traits.angle);
         o.set("radius", a.traits.radius);
         const int smoke = sim.state().cells[a.motion.at.Index()].smoke;
@@ -479,6 +543,7 @@ EMSCRIPTEN_BINDINGS(evac_session) {
         .function("watch", &Session::watch)
         .function("eventTargets", &Session::eventTargets)
         .function("geometry", &Session::geometry)
+        .function("memoryBytes", &Session::memoryBytes)
         .function("snapshot", &Session::snapshot)
         .function("inspect", &Session::inspect)
         .function("csv", &Session::csv);

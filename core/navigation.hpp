@@ -16,9 +16,10 @@ class KnownGraph {
 
 public:
     KnownGraph(const Knowledge& k, int t = 0) : memory(k), tick(t) {}
-    [[nodiscard]] Result<const Point*> point(VertexId v) const {
-        if (!memory.knows(v)) return Fail(ErrorCode::NotFound, "Неизвестная вершина.");
-        return graph().VertexData(v);
+    int bearing(VertexId from, VertexId to) const {
+        if (!memory.knows(from) || !memory.knows(to)) return -1;
+        const auto a = graph().VertexData(from), b = graph().VertexData(to);
+        return a && b ? directionTo(**a, **b) : -1;
     }
     int VertexCount() const { return memory.vertexCount(); }
     int EdgeCount() const { return memory.links; }
@@ -67,12 +68,14 @@ struct LocalStep {
     EdgeId edge;
     Reason reason{Reason::LocalStep};
 };
-// Пустой путь — осмотреться. У одиночного шага нет собственных буферов.
-using Plan = std::variant<Path, LocalStep>;
+enum class Review { Scan, Wait, NoFrontier };
+struct LandmarkRoute { Path route; };
+using Plan = std::variant<Path, LocalStep, Review, LandmarkRoute>;
 
 class Exploration {
     Counters& stats;
     SearchWorkspace& search;
+    [[nodiscard]] Result<Path> searchKnown(bool signs) const;
 
 public:
     const KnownGraph graph;
@@ -80,12 +83,16 @@ public:
     const VertexId at, previous;
     const AgentId id;
     const int heading, tick;
+    const int trust;
+    const NavigationState& memory;
+    const bool recover;
 
-    Exploration(const Agent& a, int t, Counters& counters, SearchWorkspace& workspace)
+    Exploration(const Agent& a, int t, Counters& counters, SearchWorkspace& workspace, bool recovery = true)
         : stats(counters), search(workspace), graph(a.knowledge, t), knowledge(a.knowledge),
-          at(a.motion.at), previous(a.motion.previous), id(a.id), heading(a.motion.heading), tick(t) {}
+          at(a.motion.at), previous(a.motion.previous), id(a.id), heading(a.motion.heading), tick(t),
+          trust(a.traits.trust), memory(a.navigation), recover(recovery) {}
     // Поиск и восстановление пути едины. Дерево предыдущего агента недоступно.
-    [[nodiscard]] Result<Plan> nearest(bool (*goal)(const Memory&)) const;
+    [[nodiscard]] Result<Plan> nearestFrontier() const;
 };
 
 using Explore = Result<Plan> (*)(const Exploration&);
@@ -98,5 +105,5 @@ struct Strategy {
 [[nodiscard]] Result<Plan> exploreFrontier(const Exploration&);
 inline constexpr Strategy reactive{"Reactive", exploreReactive}, frontier{"Frontier", exploreFrontier};
 
-[[nodiscard]] Status planRoute(Agent&, Strategy, bool alarm, int tick, Counters&, SearchWorkspace&);
+[[nodiscard]] Status planRoute(Agent&, Strategy, bool alarm, int tick, Counters&, SearchWorkspace&, bool recovery = true);
 } // namespace evac

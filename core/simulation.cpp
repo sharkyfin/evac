@@ -171,6 +171,13 @@ void Simulation::serviceExit(Agent& agent) {
             return;
         }
         if (tile == Tile::Pad && clock >= agent.motion.padRetryAfter) {
+            const auto floor = building.point(at).level();
+            const bool witnessesLanding = world.helicopter && !world.darkFloors[floor] && world.cells[at.Index()].smoke < 2;
+            if (agent.state != State::AtPad && !agent.knowledge.knowsPlan() && !witnessesLanding) {
+                agent.motion.padRetryAfter = clock + 30;
+                agent.navigation.clear();
+                return;
+            }
             if (agent.state != State::AtPad) agent.motion.padArrivalTick = clock;
             if (clock - agent.motion.padArrivalTick < maxPadWait) {
                 agent.navigation.reason = Reason::WaitForFlight;
@@ -216,21 +223,47 @@ Status Simulation::collectIntent(Agent& agent) {
 
     auto& knowledge = agent.knowledge;
     auto& motion = agent.motion;
-    if (clock - knowledge.lastObservationTick >= 3 || knowledge.visitedAt(motion.at) == clock)
+    if (config.activeGaze && agent.navigation.glance && agent.traits.familiarity != Familiarity::Employee) {
+        const int side = deterministicRoll(config.seed ^ 0x36851u, clock, int(agent.id)) % 2 ? 2 : 6;
+        motion.gaze = (motion.heading * 2 + side) % 8;
+    }
+    if (clock - knowledge.lastObservationTick >= 3 || knowledge.visitedAt(motion.at) == clock || agent.navigation.glance)
         if (auto result = observe(building, world.cells, people, agent, clock, config,
                                   world.darkFloors[building.point(motion.at).level()]); !result) return result;
+    agent.navigation.glance = false;
     search.observer = observedAgent.agent == int(agent.id) ? &observedAgent : nullptr;
-    auto planned = planRoute(agent, strategy, world.alarm, clock, stats, search);
+    auto planned = planRoute(agent, strategy, world.alarm, clock, stats, search, config.recovery);
     search.observer = nullptr;
     if (!planned) return planned;
 
     const auto target = agent.navigation.next();
     if (!target) {
-        motion.heading = (motion.heading + 1) % 4;
-        motion.readyAt = clock + (agent.navigation.reason == Reason::Scan ? scanInterval : idleReviewInterval);
+        auto& route = agent.navigation;
+        if (route.scanAt != motion.at) {
+            route.scanAt = motion.at;
+            route.scans = 0;
+        }
+        if (route.reason == Reason::Scan) {
+            const int count = config.activeGaze && agent.traits.angle < 90 ? 8 : 4;
+            if (route.scans++ < count) {
+                if (config.activeGaze)
+                    motion.gaze = (motion.heading * 2 + route.scans * (8 / count)) % 8;
+                else {
+                    motion.heading = (motion.heading + 1) % 4;
+                    motion.gaze = -1;
+                }
+            } else {
+                knowledge.reviewed(motion.at, clock);
+                route.scans = 0;
+                route.reason = Reason::NoFrontier;
+            }
+        }
+        motion.readyAt = clock + (route.reason == Reason::Scan ? scanInterval : idleReviewInterval);
         agent.state = State::Waiting;
         return {};
     }
+    if (world.alarm && agent.metrics.firstGoal < 0 && knowledge.recall(*target).landing)
+        agent.metrics.firstGoal = clock;
 
     if (!knowledge.passable(*target, clock))
         return Fail(ErrorCode::InvalidState, "Неизвестная или недоступная цель.");
@@ -260,8 +293,17 @@ void Simulation::recordClaims() {
 void Simulation::recordWaitingTime() {
     for (int i = 0; i < people.GetSize(); ++i) {
         auto& a = people[i];
+        if (!world.alarm || a.metrics.evacuationTick >= 0) continue;
         if (a.state == State::Waiting || a.state == State::AtPad)
             ++a.metrics.waitTicks;
+        if (a.navigation.reason == Reason::Scan) ++a.metrics.scanTicks;
+        if (a.state == State::Exploring) ++a.metrics.exploreTicks;
+        const bool stalled = clock - std::max(world.alarmAt, a.knowledge.lastProgress) >= 180;
+        if (stalled && !a.metrics.stalled) {
+            ++a.metrics.stalls;
+            a.navigation.recoverUntil = clock + 64;
+        }
+        a.metrics.stalled = stalled;
     }
 }
 

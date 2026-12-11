@@ -5,10 +5,11 @@
 namespace evac {
 enum class Familiarity { Employee, Visitor, Stranger };
 enum class State { Idle, Sitting, Exploring, Following, Waiting, Stumble, AtPad, Evacuated };
-enum class Reason { Routine, ExitRoute, LocalStep, Frontier, Scan, Conflict, Push, Boarded, Return, Crowd, Stairs, Wait, Reaction, WaitForFlight };
+enum class Reason { Routine, ExitRoute, LocalStep, Frontier, Scan, Conflict, Push, Boarded, Return, Crowd, Stairs, Wait, Reaction, WaitForFlight, NoFrontier, Landmark };
 struct Traits {
     Familiarity familiarity{};
     int speed{}, selfishness{}, model{}, radius{}, angle{};
+    int trust{50};
 }; // см/с, проценты
 enum class AgentId : int {};
 struct Transit {
@@ -18,6 +19,8 @@ struct Transit {
 struct MotionState {
     VertexId at, previous{-1};
     int heading{}, readyAt{}, blockedTicks{}, padArrivalTick{-1}, padRetryAfter{};
+    int gaze{-1}, stairDirection{};
+    VertexId stairEntry{-1};
     std::optional<Transit> transit;
 };
 class NavigationState {
@@ -28,6 +31,17 @@ class NavigationState {
 public:
     Reason reason{Reason::Routine};
     int nextExitSearch{}, nextFrontierSearch{}, lastKnownExits{}, replannedAt{-1};
+    VertexId scanAt{-1};
+    int scans{};
+    int recoverUntil{};
+    VertexId recent[4]{};
+    unsigned steps{};
+    bool glance{};
+    bool recentlyVisited(VertexId v) const {
+        for (unsigned i = 0; i < steps && i < 4; ++i)
+            if (recent[i] == v) return true;
+        return false;
+    }
     const Path& path() const { return route; }
     int cursor() const { return nextIndex; }
     Reason routeReason() const { return plannedReason; }
@@ -60,6 +74,8 @@ public:
 };
 struct AgentMetrics {
     int distance{}, waitTicks{}, revisits{}, evacuationTick{-1};
+    int scanTicks{}, exploreTicks{}, cycles{}, firstGoal{-1}, stalls{};
+    bool stalled{};
 };
 struct Agent {
     AgentId id{};

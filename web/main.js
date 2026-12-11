@@ -28,12 +28,14 @@ const reasons = [
   'Ожидание доступного пути',
   'Реакция на тревогу',
   'Ожидание рейса',
+  'Нет достижимой границы исследования',
+  'Идёт к замеченной табличке',
 ];
 const flags = {
-  graph: false, sight: false, memory: false, path: false, history: false, search: false,
+  graph: false, sight: false, cone: false, memory: false, path: false, history: false, search: false,
   density: false, heat: false, visits: false, exitFlow: false,
 };
-const agentLayers = ['sight', 'memory', 'path', 'history', 'search'];
+const agentLayers = ['sight', 'cone', 'memory', 'path', 'history', 'search'];
 const telemetryLayers = ['heat', 'visits', 'exitFlow'];
 const incidentFields = [
   ['incidentProbability', 'Вероятность за интервал, %', 65, 0, 100],
@@ -47,7 +49,7 @@ const fields = [
   ['employees', 'Сотрудники, %', 35, 0, 100],
   ['visitors', 'Посетители, %', 35, 0, 100],
   ['selfish', 'Доля эгоистов, %', 30, 0, 100],
-  ['vision', 'Радиус обзора, м', 6, 1, 12],
+  ['vision', 'Радиус обзора, м', 18, 1, 24],
   ['fov', 'Поле зрения, °', 120, 45, 360],
   ['limit', 'Лимит, такты по 0,1 с', 6000, 1, 36000],
   ['capacity', 'Мест в вертолёте', 8, 1, 2147483647],
@@ -123,7 +125,8 @@ function readSettings() {
   };
 }
 function resetSimulation(cfg, selectedMap = read('map'), strategy = soloStrategy, compare = comparisonEnabled) {
-  const changeGeometry = !b || b.map !== selectedMap || b.seed !== cfg.seed;
+  const changeMap = !b || b.map !== selectedMap;
+  const changeGeometry = changeMap || b.seed !== cfg.seed;
   unwrap(
     engine.reset(
       selectedMap,
@@ -175,7 +178,8 @@ function resetSimulation(cfg, selectedMap = read('map'), strategy = soloStrategy
     $('floors').append(button);
   }
   $('mapSize').textContent = b.width + ' × ' + b.height;
-  if (changeGeometry) {
+  $('layoutInfo').textContent = `Seed ${b.seed} · помещений ${b.rooms.length} · лестниц ${b.wells.length} · предметов ${b.fixtures.length}`;
+  if (changeMap) {
     const entrance = b.levels.findIndex(({ role }) => role === FloorRole.Entrance);
     level = entrance >= 0 ? entrance : b.map === 2 ? 4 : 0;
   }
@@ -221,6 +225,8 @@ function drawFloorMap(s) {
     null,
     '#677985',
     '#72918b',
+    '#677e77',
+    '#7c9091',
   ];
   for (let i = 0; i < b.width * b.height; i++) {
     const tile = b.tiles[level * b.width * b.height + i];
@@ -281,6 +287,13 @@ function inspectAgent(id, redraw = true) {
   const goal = k.route.length > 1 ? k.route.at(-1) : null;
   const algorithm = ['', 'Frontier · BFS', 'Дейкстра'][k.searchKind];
   const role = ['Сотрудник', 'Посетитель', 'Незнакомец'][k.role];
+  const source = ['Неизвестен', 'Прочитан', 'Выведен по переходу', 'Знакомая планировка'][k.levelSource];
+  const signs = k.readSigns.slice(-3).map((id) => {
+    const sign = b.landmarks[id];
+    return sign.kind === 0 ? (sign.street ? 'Выход на улицу' : 'Выход')
+      : (sign.kind === 2 ? 'Крыша ' : 'Этаж ') + floorLabel(sign) +
+        (sign.streetReference === undefined ? '' : ' · улица ' + sign.streetReference);
+  });
   $('agentInfo').innerHTML = [
     `<strong>Агент ${id + 1}</strong>`,
     `${role} · ${(k.speed / 100).toFixed(2)} м/с`,
@@ -288,8 +301,13 @@ function inspectAgent(id, redraw = true) {
     `Обзор ${k.radius} м · ${k.angle}°${k.dark ? " · темно" : ""}${k.smoke ? " · дым " + k.smoke + "/3" : ""}`,
     reasons[k.reason],
     `Видит: ${k.visible.length} · помнит на этаже: ${k.known.length}`,
+    k.levelBelief === undefined ? 'Предполагаемый этаж неизвестен'
+      : `Предполагаемый этаж ${floorLabel({ number: k.levelBelief })} · ${source}, уверенность ${k.levelConfidence}%`,
+    k.streetBelief === undefined ? '' : `Уровень улицы по памяти · ${k.streetBelief}`,
+    signs.length ? `Прочитал: ${signs.join(', ')}` : '',
+    `Последнее новое наблюдение · такт ${k.lastProgress}`,
     `Известные клетки выхода: ${k.exits} · повторных посещений: ${k.revisits}`,
-    goal ? `Цель · (${goal[0]}, ${goal[1]}), этаж ${floorLabel(b.levels[goal[2]])}` : 'Маршрут пока не выбран',
+    goal ? `Цель на плане · (${goal[0]}, ${goal[1]}), этаж ${floorLabel(b.levels[goal[2]])}` : 'Маршрут пока не выбран',
     k.replannedAt >= 0 ? `Перепланирование на такте ${k.replannedAt}` : '',
     `Шагов: ${Math.max(0, k.route.length - 1)} · в заторе: ${k.blockedTicks} такт.`,
     algorithm ? `${algorithm} · ${k.searchCount} вершин, такт ${k.searchTick}` : 'Поиск ещё не записан',
@@ -560,6 +578,15 @@ function bindPlaybackControls() {
 
 function bindSettings() {
   $('reset').onclick = () => resetSimulation(activeConfig);
+  $('regenerate').onclick = () => {
+    const seed = (activeConfig.seed + 1) % 2147483648;
+    try {
+      resetSimulation({ ...activeConfig, seed });
+      $('seed').value = seed;
+    } catch (error) {
+      showError(error);
+    }
+  };
   $('map').onchange = () => {
     const map = read('map'),
       cfg = { ...activeConfig, people: [100, 60, 200][map] };

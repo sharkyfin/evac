@@ -100,6 +100,7 @@ Status stress() {
     c.limit = 40;
     c.alarmTick = 0;
     c.hazards = false;
+    c.vision = 6;
     return pairedStress(*b, c);
 }
 

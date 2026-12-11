@@ -23,7 +23,7 @@ constexpr int crowdWeight = 3, occupiedPenalty = 24, smokePenalty = 25;
 constexpr int exitSearchInterval = 18, frontierRetryInterval = 30;
 
 int crowdEvidence(const Exploration& input, int direction) {
-    return direction >= 0 ? input.knowledge.crowd[direction] * crowdWeight : 0;
+    return direction >= 0 ? input.knowledge.crowd[direction] * crowdWeight * input.trust / 100 : 0;
 }
 
 int scoreNeighbor(const Exploration& input, VertexId neighbor, int direction) {
@@ -31,6 +31,15 @@ int scoreNeighbor(const Exploration& input, VertexId neighbor, int direction) {
     const bool unvisited = memory.visited == Memory::never;
     int score = unvisited ? novelty : std::min(recentVisitLimit, input.tick - memory.visited);
     if (neighbor == input.previous) score -= backtrackPenalty;
+    if (input.knowledge.canApproachLandmark(neighbor, input.tick)) score += 40;
+    if (input.recover && input.tick < input.memory.recoverUntil && input.memory.recentlyVisited(neighbor))
+        score -= 45;
+    const auto here = input.knowledge.recall(input.at);
+    const int towards = input.knowledge.level.towardsStreet();
+    if (memory.flight && (here.up || here.down))
+        score += towards * (here.up ? 18 : -18);
+    if (memory.landing && (memory.up || memory.down))
+        score += towards * (memory.up ? 14 : -14);
     if (unvisited && memory.arrival) score += memoryBonus;
     if (unvisited && (memory.landing || memory.flight)) score += landingBonus;
     if (direction == input.heading) score += directionBonus;
@@ -42,6 +51,7 @@ int scoreNeighbor(const Exploration& input, VertexId neighbor, int direction) {
 Reason stepReason(const Exploration& input, VertexId target, int socialGain) {
     const auto here = input.knowledge.recall(input.at), next = input.knowledge.recall(target);
     if (here.flight || next.flight) return Reason::Stairs;
+    if (input.knowledge.canApproachLandmark(target, input.tick)) return Reason::Landmark;
     if (socialGain > 0) return Reason::Crowd;
     if (next.arrival || next.visited != Memory::never) return Reason::Return;
     return Reason::LocalStep;
@@ -49,14 +59,10 @@ Reason stepReason(const Exploration& input, VertexId target, int socialGain) {
 } // namespace
 
 Result<Plan> exploreReactive(const Exploration& input) {
-    auto origin = input.graph.point(input.at);
-    if (!origin) return std::unexpected(origin.error());
     int bestScore = INT_MIN, independentScore = INT_MIN, bestSocialEvidence = 0;
     std::optional<LocalStep> bestStep;
     auto scan = input.graph.ForEachOutgoing(input.at, [&](VertexId neighbor, EdgeId edge) -> Status {
-        auto destination = input.graph.point(neighbor);
-        if (!destination) return std::unexpected(destination.error());
-        const int direction = directionTo(**origin, **destination);
+        const int direction = input.graph.bearing(input.at, neighbor);
         const int base = scoreNeighbor(input, neighbor, direction);
         const int socialEvidence = crowdEvidence(input, direction);
         const int score = base + socialEvidence;
@@ -69,17 +75,44 @@ Result<Plan> exploreReactive(const Exploration& input) {
         return {};
     });
     if (!scan) return std::unexpected(scan.error());
-    if (!bestStep) return Path{};
+    if (!bestStep) return input.knowledge.frontier(input.at, input.tick) ? Review::Scan : Review::Wait;
     const auto here = input.knowledge.recall(input.at);
     const auto target = input.knowledge.recall(bestStep->target);
-    if (here.inspected != 15 && target.visited != Memory::never && !here.flight) return Path{};
+    if (input.knowledge.frontier(input.at, input.tick) && target.visited != Memory::never && !here.flight) return Review::Scan;
     const int socialGain = independentScore - (bestScore - bestSocialEvidence);
     bestStep->reason = stepReason(input, bestStep->target, socialGain);
     return *bestStep;
 }
 
-Result<Plan> Exploration::nearest(bool (*goal)(const Memory&)) const {
-    if (!goal) return Fail(ErrorCode::InvalidArgument, "Не задан критерий поиска.");
+Result<Plan> Exploration::nearestFrontier() const {
+    const int direction = knowledge.level.towardsStreet();
+    if (direction) {
+        std::optional<LocalStep> stair;
+        auto found = graph.ForEachOutgoing(at, [&](VertexId v, EdgeId edge) -> Status {
+            const auto next = knowledge.recall(v), here = knowledge.recall(at);
+            const auto landing = next.flight ? here : next;
+            if (!stair && landing.landing && (direction > 0 ? landing.up : landing.down) &&
+                next.visited == Memory::never)
+                stair = LocalStep{v, edge, Reason::Stairs};
+            return {};
+        });
+        if (!found) return std::unexpected(found.error());
+        if (stair) return *stair;
+    }
+    if (!knowledge.unreadSigns.IsEmpty()) {
+        if (knowledge.canApproachLandmark(at, tick)) return Review::Scan;
+        auto approach = searchKnown(true);
+        if (!approach) return std::unexpected(approach.error());
+        if (!approach->edges.IsEmpty()) return LandmarkRoute{Move(*approach)};
+    }
+    if (knowledge.frontier(at, tick) && knowledge.recall(at).inspected != 15) return Review::Scan;
+    auto route = searchKnown(false);
+    if (!route) return std::unexpected(route.error());
+    if (route->edges.IsEmpty()) return Review::NoFrontier;
+    return Move(*route);
+}
+
+Result<Path> Exploration::searchKnown(bool signs) const {
     ++stats.bfs;
     auto* trace = search.traceFor(id);
     if (trace) trace->begin(SearchKind::Frontier, tick);
@@ -88,21 +121,20 @@ Result<Plan> Exploration::nearest(bool (*goal)(const Memory&)) const {
         return search.bfs.Search(graph, at, [&](VertexId vertex) {
             ++stats.expanded;
             if (trace) trace->visit(vertex);
-            if (!graph.passable(vertex) || !goal(knowledge.recall(vertex))) return false;
+            if (vertex == at || !graph.passable(vertex)) return false;
+            if (!(signs ? knowledge.canApproachLandmark(vertex, tick) : knowledge.frontier(vertex, tick))) return false;
             target = vertex;
             return true;
         });
     });
     if (!reached) return std::unexpected(reached.error());
     if (trace && target) trace->target = *target;
-    if (!target || *target == at) return Path{};
+    if (!target) return Path{};
     return search.bfs.Route(*target, graph.EdgeCount());
 }
 
 Result<Plan> exploreFrontier(const Exploration& input) {
-    return input.nearest([](const Memory& memory) {
-        return memory.inspected != 15 || (memory.flight && memory.visited == Memory::never);
-    });
+    return input.nearestFrontier();
 }
 
 namespace {
@@ -118,6 +150,9 @@ bool canKeepRoute(const Agent& agent, const Exploration& input, bool alarm) {
     const auto next = route.next();
     if (!next || !input.graph.passable(*next)) return false;
 
+    if (route.routeReason() == Reason::Landmark &&
+        !input.knowledge.canApproachLandmark(vertices[last], input.tick))
+        return false;
     if (route.routeReason() == Reason::ExitRoute) {
         if (!canUseExit(input, vertices[last], agent.motion.padRetryAfter)) return false;
     } else if (alarm && input.knowledge.exits > route.lastKnownExits) {
@@ -171,20 +206,24 @@ Status applyExplorationPlan(NavigationState& route, const Exploration& input, Pl
             return Fail(ErrorCode::InvalidState, "Стратегия выбрала недоступный переход.");
         return route.followStep(input.at, step->target, step->edge, step->reason);
     }
-    auto& path = std::get<Path>(plan);
-    if (path.vertices.IsEmpty() && path.edges.IsEmpty()) return {};
+    if (auto review = std::get_if<Review>(&plan)) {
+        route.reason = *review == Review::Scan ? Reason::Scan : *review == Review::Wait ? Reason::Wait : Reason::NoFrontier;
+        return {};
+    }
+    auto* landmark = std::get_if<LandmarkRoute>(&plan);
+    auto& path = landmark ? landmark->route : std::get<Path>(plan);
     if (path.vertices.GetCount() - 1 != path.edges.GetCount() || path.edges.IsEmpty() ||
         path.vertices[0] != input.at)
         return Fail(ErrorCode::InvalidState, "Стратегия вернула некорректный маршрут.");
     for (int i = 0; i < path.edges.GetCount(); ++i)
         if (!canTraverse(path.vertices[i], path.vertices[i + 1], path.edges[i]))
             return Fail(ErrorCode::InvalidState, "В маршруте есть недоступный переход.");
-    return route.follow(Move(path), Reason::Frontier);
+    return route.follow(Move(path), landmark ? Reason::Landmark : Reason::Frontier);
 }
 } // namespace
 
-Status planRoute(Agent& agent, Strategy strategy, bool alarm, int tick, Counters& stats, SearchWorkspace& search) {
-    const Exploration input(agent, tick, stats, search);
+Status planRoute(Agent& agent, Strategy strategy, bool alarm, int tick, Counters& stats, SearchWorkspace& search, bool recovery) {
+    const Exploration input(agent, tick, stats, search, recovery);
     auto& route = agent.navigation;
     auto& knowledge = agent.knowledge;
     const auto here = knowledge.recall(input.at);
@@ -196,7 +235,7 @@ Status planRoute(Agent& agent, Strategy strategy, bool alarm, int tick, Counters
 
     const bool interrupted = route.next().has_value();
     route.clear();
-    route.reason = here.inspected == 15 ? Reason::Wait : Reason::Scan;
+    route.reason = Reason::NoFrontier;
     if (interrupted) route.replannedAt = tick;
     const bool changed = knowledge.mapChanged;
     const bool availabilityChanged = knowledge.hazardsChanged;
@@ -210,20 +249,29 @@ Status planRoute(Agent& agent, Strategy strategy, bool alarm, int tick, Counters
         ++stats.replans;
         auto path = findExitRoute(input, agent.motion.padRetryAfter, stats, search);
         if (!path) return std::unexpected(path.error());
-        if (!path->edges.IsEmpty()) return route.follow(Move(*path), Reason::ExitRoute);
+        if (!path->edges.IsEmpty()) {
+            if (agent.metrics.firstGoal < 0) agent.metrics.firstGoal = tick;
+            return route.follow(Move(*path), Reason::ExitRoute);
+        }
     }
 
     const bool leftFlight = here.landing && knowledge.recall(input.previous).flight;
-    if (leftFlight && here.inspected != 15 && !knowledge.knowsPlan()) return {};
+    if (leftFlight && knowledge.frontier(input.at, tick) && here.inspected != 15 && !knowledge.knowsPlan()) {
+        route.reason = Reason::Scan;
+        return {};
+    }
     const auto explore = (alarm ? strategy : reactive).explore;
     if (!explore) return Fail(ErrorCode::InvalidArgument, "Неизвестная стратегия.");
-    if (explore == exploreFrontier && here.inspected != 15) return {};
     if (explore == exploreFrontier && !changed && tick < route.nextFrontierSearch) return {};
     ++stats.replans;
     auto plan = explore(input);
     if (!plan) return std::unexpected(plan.error());
     if (auto applied = applyExplorationPlan(route, input, *plan); !applied) return applied;
-    if (explore == exploreFrontier && !route.next()) route.nextFrontierSearch = tick + frontierRetryInterval;
+    if (alarm && route.next() && agent.metrics.firstGoal < 0 && (route.routeReason() == Reason::Frontier || route.routeReason() == Reason::Landmark))
+        agent.metrics.firstGoal = tick;
+    if (explore == exploreFrontier && route.reason == Reason::NoFrontier)
+        route.nextFrontierSearch = tick + frontierRetryInterval;
+    else if (route.next()) route.nextFrontierSearch = 0;
     return {};
 }
 } // namespace evac

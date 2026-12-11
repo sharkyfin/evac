@@ -64,13 +64,22 @@ Status Scenario::recallArrival(Agent& agent) const {
     constexpr int minRememberedSteps = 18, extraRememberedSteps = 70;
     const int steps = minRememberedSteps + int((roll >> 8) % extraRememberedSteps);
     auto cursor = agent.motion.at;
+    int knownLevels = 0;
     for (int i = 0; i < steps && !atEntrance(cursor); ++i) {
         const auto& previous = arrivalRoutes[cursor.Index()];
         if (auto noted = agent.knowledge.rememberArrival(previous.vertex); !noted) return noted;
         if (auto learned = agent.knowledge.learn(previous.edge); !learned) return learned;
+        knownLevels += building.point(cursor).level() - building.point(previous.vertex).level();
         cursor = previous.vertex;
     }
-    if (atEntrance(cursor)) return agent.knowledge.recognizeExit(cursor);
+    if (atEntrance(cursor)) {
+        const auto* sign = building.landmark(building.point(cursor));
+        if (sign && sign->street) {
+            agent.knowledge.level.read(sign->number, true, LevelSource::Prior);
+            agent.knowledge.level.crossed(knownLevels);
+        }
+        return agent.knowledge.recognizeExit(cursor);
+    }
     return {};
 }
 
@@ -149,6 +158,7 @@ Status Scenario::generatePopulation(DynamicArray<VertexId>& places) {
         a.traits.radius = std::max(1, config.vision - int(rng.Next() >> 31));
         int angleVariation = int(rng.Next() % 11);
         a.traits.angle = config.fov == 360 ? 360 : std::max(45, config.fov - angleVariation);
+        a.traits.trust = 20 + int(deterministicRoll(config.seed ^ 0x85e33u, 0, i) % 61);
         a.traits.selfishness =
             int((rng.Next() >> 8) % 100) < config.selfish ? 75 + int(rng.Next() % 26) : int(rng.Next() % 50);
         int costume = a.traits.familiarity == Familiarity::Employee ? 2 + 2 * int(config.map) : 0;
