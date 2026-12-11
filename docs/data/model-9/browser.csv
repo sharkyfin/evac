@@ -1,0 +1,10 @@
+seed,strategy,tick,evacuated,wall_ms,wasm_heap_bytes
+7,Reactive,240,0,539.30,16908288
+7,Frontier,240,0,534.20,16908288
+7,Cognitive,240,0,564.50,16908288
+42,Reactive,240,0,624.10,16908288
+42,Frontier,240,0,640.50,16908288
+42,Cognitive,240,0,665.40,16908288
+11,Reactive,240,0,563.70,16908288
+11,Frontier,240,0,571.60,16908288
+11,Cognitive,240,0,612.20,16908288

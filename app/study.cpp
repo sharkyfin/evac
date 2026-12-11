@@ -60,11 +60,9 @@ Status fixedStudy() {
                         if (!variant) tested.vision = 6;
                         auto scenario = Scenario::create(*building, tested);
                         if (!scenario) return std::unexpected(scenario.error());
-                        for (const auto policy : comparedStrategies) {
-                            auto result = runExperiment(*scenario, policy);
-                            if (!result) return std::unexpected(result.error());
-                            std::cout << variant << ',' << result->csv;
-                        }
+                        auto result = runExperiment(*scenario);
+                        if (!result) return std::unexpected(result.error());
+                        std::cout << variant << ',' << result->csv;
                     }
                 }
     }
@@ -135,7 +133,7 @@ Status topologyStudy() {
 
 Status measureLatency(const Scenario& scenario, double preparation) {
     const auto& cfg = scenario.settings();
-    auto sim = Simulation::create(scenario, frontier);
+    auto sim = Simulation::create(scenario);
     if (!sim) return std::unexpected(sim.error());
     std::vector<double> timings;
     timings.reserve(cfg.limit);

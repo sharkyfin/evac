@@ -46,7 +46,6 @@ class EventSchedule {
     int cursor{};
 
 public:
-    [[nodiscard]] Status prepare(const Building&, int clock, Event);
     [[nodiscard]] Status add(const Building&, int clock, Event);
     [[nodiscard]] Result<EventSchedule> fork() const;
     [[nodiscard]] std::optional<Event> takeDue(int clock);

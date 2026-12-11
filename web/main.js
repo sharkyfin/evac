@@ -28,7 +28,7 @@ const reasons = [
   'Ожидание доступного пути',
   'Реакция на тревогу',
   'Ожидание рейса',
-  'Нет достижимой границы исследования',
+  'Осмотр завершён',
   'Подход к ориентиру',
   'Ищет проход к видимому выходу',
 ];
@@ -71,16 +71,13 @@ let engine,
   scene,
   b,
   level = 4,
-  current = 1,
-  soloStrategy = read('mode'),
-  comparisonEnabled = false,
   playing = false,
   rate = 1,
   selected = null,
   detail = null,
   activeConfig;
-let snapshots = [],
-  series = [[], []],
+let latest,
+  series = [],
   acc = 0,
   last = 0;
 let layerCache = null;
@@ -100,7 +97,7 @@ function setPlaying(active) {
   $('play').textContent = active ? 'Ⅱ' : '▶';
 }
 function clearSelection() {
-  if (selected !== null) unwrap(engine.watch(current, -1));
+  if (selected !== null) unwrap(engine.watch(-1));
   selected = detail = null;
   $('inspector').hidden = true;
 }
@@ -124,16 +121,15 @@ function readSettings() {
   return {
     ...Object.fromEntries([...fields, ...incidentFields].map(([id]) => [id, read(id)])),
     hazards: $('hazards').checked,
-    simulationMode: read('simulationMode'),
   };
 }
-function resetSimulation(cfg, selectedMap = read('map'), strategy = soloStrategy, compare = comparisonEnabled) {
+function resetSimulation(cfg) {
+  const selectedMap = read('map');
   const changeMap = !b || b.map !== selectedMap;
   const changeGeometry = changeMap || b.seed !== cfg.seed;
   unwrap(
     engine.reset(
       selectedMap,
-      compare ? 2 : strategy,
       cfg.people,
       cfg.seed,
       cfg.employees,
@@ -145,7 +141,6 @@ function resetSimulation(cfg, selectedMap = read('map'), strategy = soloStrategy
       cfg.limit,
       cfg.capacity,
       cfg.speedPercent,
-      cfg.simulationMode,
       cfg.incidentProbability,
       cfg.incidentInterval,
       cfg.incidentIntensity,
@@ -155,11 +150,6 @@ function resetSimulation(cfg, selectedMap = read('map'), strategy = soloStrategy
   selected = detail = null;
   layerCache = null;
   activeConfig = { ...cfg };
-  soloStrategy = strategy;
-  comparisonEnabled = compare;
-  $('mode').disabled = comparisonEnabled;
-  $('compareToggle').setAttribute('aria-pressed', String(comparisonEnabled));
-  current = comparisonEnabled ? 0 : soloStrategy;
   if (changeGeometry) {
     b = unwrap(engine.geometry());
     b.seed = cfg.seed;
@@ -168,8 +158,7 @@ function resetSimulation(cfg, selectedMap = read('map'), strategy = soloStrategy
   setPlaying(false);
   $('error').hidden = true;
   acc = 0;
-  series = [[], []];
-  snapshots = [];
+  series = [];
   $('floors').replaceChildren();
   for (let f = b.floors - 1; f >= 0; --f) {
     const button = document.createElement('button');
@@ -187,7 +176,6 @@ function resetSimulation(cfg, selectedMap = read('map'), strategy = soloStrategy
     level = entrance >= 0 ? entrance : b.map === 2 ? 4 : 0;
   }
   switchFloor(level);
-  if (comparisonEnabled) $('stats').open = true;
 }
 function clearCanvas(el) {
   const w = Math.max(1, Math.round(el.clientWidth * 2)),
@@ -200,6 +188,27 @@ function clearCanvas(el) {
   ctx.clearRect(0, 0, w, h);
   return [ctx, w, h];
 }
+function drawPersonalMap(ctx, agent) {
+  const offset = level * b.width * b.height;
+  const visible = new Set(agent.visible.filter(([, , f]) => f === level).map(([x, y]) => offset + y * b.width + x));
+  function paint(cells, color) {
+    ctx.fillStyle = color;
+    for (const index of cells) {
+      if (!flags.memory && !visible.has(index)) continue;
+      ctx.fillRect(index % b.width, Math.floor((index - offset) / b.width), 1, 1);
+    }
+  }
+  paint(agent.known, '#43505d');
+  paint(visible, '#639491');
+  paint(agent.knownStairs, '#9399d2');
+  paint(agent.knownExits, '#a5e79a');
+  paint(agent.knownRisk, '#f69260');
+  const [x, y, f] = agent.route[0];
+  if (f === level) {
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(x, y, 1, 1);
+  }
+}
 function drawFloorMap(s) {
   const [ctx, w, h] = clearCanvas($('mini')),
     { left, top, right, bottom } = b.levels[level],
@@ -207,6 +216,13 @@ function drawFloorMap(s) {
   ctx.save();
   ctx.translate((w - scale * (left + right)) / 2, (h - scale * (top + bottom)) / 2);
   ctx.scale(scale, scale);
+  const personal = detail && (flags.memory || flags.sight);
+  $('planTitle').textContent = personal ? (flags.memory ? 'Память агента' : 'Поле зрения') : 'План этажа';
+  if (personal) {
+    drawPersonalMap(ctx, detail);
+    ctx.restore();
+    return;
+  }
   const colors = [
     '#525c68',
     '#a7a4b3',
@@ -247,12 +263,6 @@ function drawFloorMap(s) {
       ctx.fillStyle = t === 2 ? '#f69260' : '#ba8274';
       ctx.fillRect(x, y, 1, 1);
     }
-  if (detail && (flags.memory || flags.sight)) {
-    const known = new Set(detail.known);
-    ctx.fillStyle = 'rgba(12,16,24,.75)';
-    for (let i = 0; i < b.width * b.height; i++)
-      if (!known.has(level * b.width * b.height + i)) ctx.fillRect(i % b.width, (i / b.width) | 0, 1, 1);
-  }
   ctx.restore();
 }
 function drawEvacuationChart() {
@@ -265,30 +275,45 @@ function drawEvacuationChart() {
     ctx.lineTo(w, 3 + (i * (h - 6)) / 2);
     ctx.stroke();
   }
-  const end = Math.max(100, ...series.map((rows) => rows.at(-1)?.[0] ?? 0));
-  for (let p = 0; p < 2; p++)
-    if (series[p].length) {
-      ctx.beginPath();
-      ctx.strokeStyle = p ? '#ab97f1' : '#c9ef9a';
-      ctx.lineWidth = 3;
-      const total = activeConfig.people;
-      series[p].forEach(([t, v], i) => {
-        const x = (t / end) * w,
-          y = h - 3 - (v / total) * (h - 6);
-        if (i) ctx.lineTo(x, y);
-        else ctx.moveTo(x, y);
-      });
-      ctx.stroke();
-    }
+  const end = Math.max(100, series.at(-1)?.[0] ?? 0);
+  ctx.beginPath();
+  ctx.strokeStyle = '#c9ef9a';
+  ctx.lineWidth = 3;
+  series.forEach(([tick, evacuated], i) => {
+    const x = (tick / end) * w;
+    const y = h - 3 - (evacuated / activeConfig.people) * (h - 6);
+    if (i) ctx.lineTo(x, y);
+    else ctx.moveTo(x, y);
+  });
+  ctx.stroke();
+}
+const goals = ['Нет цели', 'Выход', 'Обход к выходу', 'Отход от дыма', 'Чтение знака', 'Проход через дверь',
+  'Лестница', 'Знакомый путь', 'Разведка', 'Возврат к развилке', 'Осмотр', 'Ожидание'];
+const outcomes = ['Ещё нет', 'Достигнута', 'Ветвь исчерпана', 'Временно закрыта', 'Устарела', 'Смена цели',
+  'Возврат с марша', 'Вытеснение'];
+const causes = ['Начало поиска', 'Завершение плана', 'Новые сведения', 'Путь перекрыт', 'Изменение риска',
+  'Очередь', 'Повтор ветви', 'Нет продвижения', null, 'Вытеснение', 'Изменение связности'];
+const branches = ['Новая', 'Исследуется', 'Исчерпана', 'Закрыта', 'Неопределённая'];
+function decisionInfo(k) {
+  const row = ([kind, at, score, age, goal, gain, floor, fresh, travel, smoke, queue, stale, failure, change]) =>
+    `<p>${goals[kind]} · #${at} · U ${score}<br><small>Цель ${goal} · информация ${gain} · этаж ${floor} · новизна ${fresh}<br>` +
+    `Затраты · путь ${travel}, дым ${smoke}, очередь ${queue}, давность ${stale}, неудачи ${failure}, смена ${change}<br>` +
+    `${age < 0 ? 'Нет наблюдения' : 'Давность при выборе ' + (age / 10).toFixed(1) + ' с'}</small></p>`;
+  const detail = k.choices.length
+    ? `<details id="scores" ${$('scores')?.open ? 'open' : ''}><summary>Оценки на такте ${k.searchTick}</summary>` +
+      `${k.choices.map(row).join('')}</details>` : '<small>Оценки появятся при следующем поиске</small>';
+  return `<section class="decision"><b>${goals[k.intent]}${k.target === undefined ? '' : ' · #' + k.target} · U ${k.utility}</b>` +
+    `<span>${causes[k.cause]} · с такта ${k.since}<br>Последний исход · ${outcomes[k.outcome]}</span>` +
+    (k.branch === undefined ? '' : `<small>Ветвь · ${branches[k.branch]} · попыток ${k.attempts} · новых фактов ${k.gained}</small>`) +
+    `<small>Продвижение · такт ${k.progress} · повторов ${k.loops}</small>${detail}</section>`;
 }
 function inspectAgent(id, redraw = true) {
-  if (selected !== id) unwrap(engine.watch(current, id));
+  if (selected !== id) unwrap(engine.watch(id));
   selected = id;
-  detail = unwrap(engine.inspect(current, id, level));
+  detail = unwrap(engine.inspect(id, level));
   $('inspector').hidden = false;
   const k = detail;
   const goal = k.route.length > 1 ? k.route.at(-1) : null;
-  const algorithm = ['', 'Поиск в ширину', 'Дейкстра'][k.searchKind];
   const place = ['Место не определено', 'В комнате', 'В дверном проёме', 'В коридоре', 'На пересечении',
     'В холле', 'У подъёма', 'У спуска', 'На марше'][k.place];
   const role = ['Сотрудник', 'Посетитель', 'Незнакомец'][k.role];
@@ -306,39 +331,32 @@ function inspectAgent(id, redraw = true) {
     `Обзор ${k.sightRange} м · ${k.angle}°${k.dark ? " · темно" : ""}${k.smoke ? " · дым " + k.smoke + "/3" : ""}`,
     `Распознавание ×${(k.recognition / 100).toFixed(2)}`,
     `${place} · ${reasons[k.reason]}`,
+    decisionInfo(k),
     k.firstStair >= 0 ? `Замечена лестница · ${(k.firstStair / 10).toFixed(1)} с` : '',
     k.firstExit >= 0 ? `Замечен выход · ${(k.firstExit / 10).toFixed(1)} с` : '',
     k.goalReached >= 0 ? `Первая цель достигнута за ${(k.goalReached / 10).toFixed(1)} с от старта` : '',
-    k.failedSearches ? `Поиск без пути к выходу · ${k.failedSearches}` : '',
-    k.conflicts || k.cycles ? `Конфликты · ${k.conflicts} · циклы · ${k.cycles}` : '',
     `Видит: ${k.visible.length} · помнит на этаже: ${k.known.length}`,
     k.levelBelief === undefined ? 'Предполагаемый этаж неизвестен'
       : `Предполагаемый этаж ${floorLabel({ number: k.levelBelief })} · ${source}, уверенность ${k.levelConfidence}%`,
-    k.streetBelief === undefined ? '' : `Уровень улицы по памяти · ${k.streetBelief}`,
+    `Относительный уровень ${k.relative} · улица ${k.streetBelief ?? 1} (${k.streetBelief === undefined ? 'гипотеза' : k.streetSource === 1 ? 'прочитано' : 'по памяти'}, ${k.streetConfidence}%)`,
     signs.length ? `Прочитал: ${signs.join(', ')}` : '',
-    `Последнее новое наблюдение · такт ${k.lastProgress}`,
+    `Новые сведения · такт ${k.lastFact}`,
     `Известные клетки выхода: ${k.exits} · повторных посещений: ${k.revisits}`,
-    goal ? `Цель на плане · (${goal[0]}, ${goal[1]}), этаж ${floorLabel(b.levels[goal[2]])}` : 'Маршрут пока не выбран',
+    goal ? `Цель на плане · (${goal[0]}, ${goal[1]})` : 'Маршрут пока не выбран',
     k.replannedAt >= 0 ? `Перепланирование на такте ${k.replannedAt}` : '',
     `Шагов: ${Math.max(0, k.route.length - 1)} · в заторе: ${k.blockedTicks} такт.`,
-    algorithm ? `${algorithm} · ${k.searchCount} вершин, такт ${k.searchTick}` : 'Поиск ещё не записан',
+    k.searchTick >= 0 ? `Дейкстра · ${k.searchCount} вершин, такт ${k.searchTick}` : 'Поиск ещё не записан',
   ].filter(Boolean).join('<br>');
   if (redraw) redrawLayers(true);
 }
-function readRunSnapshots() {
-  for (let run = 0; run < 2; run++) {
-    if (!comparisonEnabled && soloStrategy !== run) continue;
-    const snapshot = unwrap(run === current ? engine.snapshot(run) : engine.summary(run));
-    if (run === current) {
-      const { people, peopleStride } = snapshot;
-      snapshot.people = Array.from({ length: people.length / peopleStride }, (_, i) =>
-        people.subarray(i * peopleStride, (i + 1) * peopleStride),
-      );
-    }
-    snapshots[run] = snapshot;
-    const history = series[run];
-    if (history.at(-1)?.[0] !== snapshot.tick) history.push([snapshot.tick, snapshot.evacuated]);
-  }
+function readSnapshot() {
+  const snapshot = unwrap(engine.snapshot());
+  const { people, peopleStride, tick, evacuated } = snapshot;
+  snapshot.people = Array.from({ length: people.length / peopleStride }, (_, i) =>
+    people.subarray(i * peopleStride, (i + 1) * peopleStride),
+  );
+  if (series.at(-1)?.[0] !== tick) series.push([tick, evacuated]);
+  return snapshot;
 }
 
 function updateRunStatistics(snapshot) {
@@ -346,7 +364,7 @@ function updateRunStatistics(snapshot) {
     $('roomTitle').textContent = snapshot.helicopter
       ? `Вертолёт на площадке · ${snapshot.capacity} мест`
       : `Вертолётная площадка · увезено последним рейсом: ${snapshot.passengers}`;
-  const seconds = Math.floor(snapshot.timeline / 10);
+  const seconds = Math.floor(snapshot.tick / 10);
   $('time').textContent =
     String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
   $('status').textContent = snapshot.complete ? 'Прогон завершён' : snapshot.alarm ? 'Эвакуация' : 'Обычная жизнь';
@@ -362,49 +380,21 @@ function updateRunStatistics(snapshot) {
   $('waiting').textContent = snapshot.waiting;
   $('conflicts').textContent = snapshot.conflicts;
   $('pushes').textContent = snapshot.pushes;
-  $('chartUnit').textContent = 'чел. · 0–' + Math.max(10, snapshot.timeline / 10).toFixed(0) + ' с';
-}
-
-function selectComparedRun(run) {
-  clearSelection();
-  current = run;
-  scene.clearActors();
-  refreshView(true);
-}
-
-function updateComparison(total) {
-  const panel = $('comparison');
-  if (!comparisonEnabled) {
-    panel.textContent = current ? 'Frontier' : 'Reactive Greedy';
-    return;
-  }
-  if (panel.children.length !== 2) {
-    panel.replaceChildren(...[0, 1].map((run) => {
-      const button = document.createElement('button');
-      button.onclick = () => selectComparedRun(run);
-      return button;
-    }));
-  }
-  for (let run = 0; run < 2; run++) {
-    const button = panel.children[run];
-    const label = run ? 'B · Frontier' : 'A · Reactive Greedy';
-    button.textContent = label + ' ' + snapshots[run].evacuated + '/' + total;
-    button.setAttribute('aria-pressed', String(current === run));
-  }
+  $('chartUnit').textContent = 'чел. · 0–' + Math.max(10, snapshot.tick / 10).toFixed(0) + ' с';
 }
 
 function readTelemetry(force, tick) {
   if (!telemetryLayers.some((key) => flags[key])) return null;
-  const key = current + '/' + level;
-  if (force || layerCache?.key !== key || tick - layerCache.tick >= 10)
-    layerCache = { key, tick, data: unwrap(engine.layers(current, level)) };
+  if (force || layerCache?.level !== level || tick - layerCache.tick >= 10)
+    layerCache = { level, tick, data: unwrap(engine.layers(level)) };
   return layerCache.data;
 }
 
 function redrawLayers(force = false) {
-  const snapshot = snapshots[current];
+  const snapshot = latest;
   const telemetry = readTelemetry(force, snapshot.tick);
   scene.overlay(detail, flags, snapshot, telemetry);
+  if (force && $('stats').open) drawFloorMap(snapshot);
   const legend = $('layerLegend');
   legend.hidden = !telemetry && !flags.density && !flags.search;
   const entries = [];
@@ -430,18 +420,17 @@ function redrawLayers(force = false) {
 }
 
 function refreshView(teleport = false) {
-  readRunSnapshots();
-  const snapshot = snapshots[current];
+  const snapshot = readSnapshot();
+  latest = snapshot;
   scene.updateActors(snapshot, teleport);
   if (selected !== null && (teleport || snapshot.tick % 3 === 0 || !playing)) inspectAgent(selected, false);
   redrawLayers(teleport);
   updateRunStatistics(snapshot);
-  updateComparison(snapshot.total);
   if ($('stats').open) {
     drawEvacuationChart();
     drawFloorMap(snapshot);
   }
-  if (playing && snapshots.filter(Boolean).every((run) => run.complete)) setPlaying(false);
+  if (playing && snapshot.complete) setPlaying(false);
 }
 function renderFrame(now) {
   const dt = last ? Math.min((now - last) / 1000, 0.4) : 0;
@@ -479,7 +468,7 @@ function bindViewControls() {
     if ($('stats').open && window.innerWidth <= 1050) $('research').open = false;
     if ($('stats').open) {
       drawEvacuationChart();
-      drawFloorMap(snapshots[current]);
+      drawFloorMap(latest);
     }
   };
 }
@@ -553,7 +542,7 @@ function bindEventDialog() {
 
 function bindIncidentLog() {
   $('eventLog').onclick = () => {
-    const rows = unwrap(engine.incidentLog(current));
+    const rows = unwrap(engine.incidentLog());
     const labels = ['Тревога', 'Закрытие двери', 'Открытие двери', 'Закрытие выхода', 'Открытие выхода',
       'Возгорание', 'Распространение огня', 'Дым', 'Прибытие', 'Отправление', 'Свет выключен',
       'Свет включён', 'Лестница закрыта', 'Лестница открыта', 'Препятствие', 'Препятствие убрано',
@@ -604,8 +593,6 @@ function bindSettings() {
     $('people').value = cfg.people;
     resetSimulation(cfg);
   };
-  $('mode').onchange = () => resetSimulation(activeConfig, read('map'), read('mode'));
-  $('compareToggle').onclick = () => resetSimulation(activeConfig, read('map'), soloStrategy, !comparisonEnabled);
   $('options').onclick = () => {
     $('settings').showModal();
   };
@@ -628,7 +615,7 @@ function bindInspector() {
       flags[key] = !flags[key];
       $(key).setAttribute('aria-pressed', String(flags[key]));
       if (agentLayers.includes(key) && flags[key] && selected === null) {
-        const first = snapshots[current].people.find((p) => p[9] === level || p[10] === level);
+        const first = latest.people.find((p) => p[9] === level || p[10] === level);
         if (first) return inspectAgent(first[0]);
       }
       redrawLayers(true);

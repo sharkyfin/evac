@@ -201,7 +201,7 @@ public:
         return (q.level() - p.level()) * Stairwell::risers + cell(q).rise - cell(p).rise;
     }
     int cost(Point p, Point q) const {
-        int delta = climb(p, q); // Время подъёма/спуска одинаково в обеих стратегиях.
+        const int delta = climb(p, q);
         return delta == 0 ? horizontalLength : (delta == 1 || delta == -1 ? 8 : 9);
     }
     bool joinsOnFloor(Point p, Point q) const {

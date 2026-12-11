@@ -82,6 +82,8 @@
 
 Модель проверена в Release и ASan/UBSan, 47 из 47 GoogleTest в каждой сборке. Четыре теста графов и последовательностей отдельно прошли узкий фильтр CTest. Сборка WASM/Vite и сквозной Playwright прошли для трёх карт. Проверялись A/B, этажи и реальные лестничные переходы, смена seed, тревога, инциденты, инспектор и CSV. Во всех 45 процедурных парах совпали топология и расписание, включая вторичные события. Для бункера с seed 11, 20 незнакомцами и 360 тактами оба прогона native/WASM совпали по 64 полям после исключения замеров времени. [Native](data/model-7/parity-native.csv) · [WASM](data/model-7/parity-browser.csv).
 
+Команды ниже относятся к архивной сборке модели 7. Для запуска текущей версии используйте [инструкции Cognitive](data/model-9/README.md#запуск-cognitive).
+
 ```sh
 ctest --test-dir build --output-on-failure
 ctest --test-dir build -R '^(GraphAlgorithms|Sequence)\.' --output-on-failure
@@ -89,11 +91,7 @@ ctest --test-dir build -R '^(GraphAlgorithms|Sequence)\.' --output-on-failure
 ./build/evac_study fixed > fixed-v7.csv
 ./build/evac_study latency > latency.csv
 /usr/bin/time -lp ./build/evac_series --stress > stress.csv
-python3 scripts/procedural_sweep.py ./build/evac procedural
-./build/evac --map bunker --strategy both --seed 11 --people 20 --employees 0 \
-  --visitors 0 --hazards 1 --ticks 360 --vision 18 > parity-native.csv
-python3 scripts/compare_runs.py parity-native.csv docs/data/model-7/parity-browser.csv
-EVAC_URL=http://127.0.0.1:4174 EVAC_SCREENSHOTS=/tmp/evac-screens node web/smoke.mjs
+EVAC_URL=http://127.0.0.1:4174 node web/smoke.mjs
 ```
 
 Контрольные планы определены функцией `controlBuilding` в `app/study.cpp`. Для модели 6 использованы этот же код планов, тело `fixedStudy` с одним вариантом 6 м и три экспериментальных флага удалены из присваиваний конфигурации. Baseline собран отдельно в Release. Сборка браузера и запуск preview описаны в [README](../README.md#пересобрать-браузерную-версию).

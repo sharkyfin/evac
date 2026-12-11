@@ -1,3 +1,4 @@
+#include "reachability.hpp"
 #include "experiment.hpp"
 #include <sstream>
 #include <ctime>
@@ -6,16 +7,16 @@ namespace evac {
 std::string csvHeader() {
     return "map,seed,strategy,initial_count,employees,visitors,strangers,selfish_percent,vision_m,fov_deg,"
            "events,V,E,limit_s,tick,evacuated,complete,total_evac_time_if_complete,mean_time_evacuated,wait_"
-           "ticks,conflicts,push_attempts,pushes,replans,bfs,dijkstra,settled,walk_cost_m,cpu_time_ms,alarm_"
+           "ticks,conflicts,push_attempts,pushes,replans,dijkstra,settled,walk_cost_m,cpu_time_ms,alarm_"
            "tick,capacity,employee_percent,visitor_percent,speed_percent,max_claims,mean_claims,model_"
-           "version,actual_alarm_tick,event_script,remaining,bfs_visited,search_cpu_ms,simulation_mode,incident_probability,incident_interval,incident_intensity,incident_scale,revisits,"
+           "version,actual_alarm_tick,event_script,remaining,search_cpu_ms,simulation_mode,incident_probability,incident_interval,incident_intensity,incident_scale,revisits,"
            "generation,topology,rooms,shafts,objects,scan_ticks,explore_ticks,cycles,stalls,discoveries,los_checks,memory_pages,"
            "evacuated_employees,evacuated_visitors,evacuated_strangers\n";
 }
 std::string rosterHeader() {
     return "strategy,agent,spawn,heading,familiarity,model,speed_cm_s,selfish_percent,radius_m,fov_deg,exit_tick,"
            "first_stair,first_exit,first_goal,scan_ticks,wait_ticks,explore_ticks,cycles,revisits,stalls,discoveries,last_progress,last_reason,"
-           "recognition_percent,goal_reached,failed_searches,conflicts,blocked_ticks,replanned_at,final_vertex,final_state,physical_steps_to_exit\n";
+           "recognition_percent,goal_reached,conflicts,blocked_ticks,replanned_at,final_vertex,final_state,intention,intent_vertex,intent_score,intent_since,last_outcome,replan_cause,relative_level,last_fact,branch_count,branch_bytes,loop_alerts,cognitive_searches,physical_steps_to_exit\n";
 }
 static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
     const auto& c = s.settings();
@@ -24,7 +25,7 @@ static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
     const char* maps[] = {"Hospital", "Bunker", "Evolution"};
     std::ostringstream o;
     o << maps[int(c.map)] << ',' << c.seed << ','
-      << s.policy().name << ',' << c.people << ',' << m.employees
+      << navigationModel << ',' << c.people << ',' << m.employees
       << ',' << m.visitors << ',' << c.people - m.employees - m.visitors << ',' << c.selfish << ','
       << c.vision << ',' << c.fov << ',' << c.hazards << ',' << g.VertexCount() << ',' << g.EdgeCount() << ','
       << .1 * c.limit << ',' << s.tick() << ',' << m.evacuated << ',' << !m.active << ',';
@@ -34,9 +35,9 @@ static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
     if (m.evacuated)
         o << m.mean;
     o << ',' << m.totalWait << ',' << n.conflicts << ',' << n.attempts << ',' << n.pushes << ',' << n.replans
-      << ',' << n.bfs << ',' << n.dijkstra << ',' << n.settled << ',' << m.distance << ',' << ms << ','
+      << ',' << n.dijkstra << ',' << n.settled << ',' << m.distance << ',' << ms << ','
       << c.alarmTick << ',' << c.capacity << ',' << c.employees << ',' << c.visitors << ',' << c.speedPercent
-      << ',' << n.peakClaims << ',' << (n.claimedCells ? double(n.claims) / n.claimedCells : 0.) << ",8,";
+      << ',' << n.peakClaims << ',' << (n.claimedCells ? double(n.claims) / n.claimedCells : 0.) << ",9,";
     if (s.state().alarm)
         o << s.state().alarmAt;
     o << ',';
@@ -48,7 +49,7 @@ static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
         if (e.waves != 3 || e.strength != 2 || e.duration != 120)
             o << ':' << int(e.waves) << ':' << int(e.strength) << ':' << e.duration;
     }
-    o << ',' << m.active << ',' << n.expanded << ',';
+    o << ',' << m.active << ',';
     if (c.profileSearch) o << n.searchMs;
     o << ",realistic," << c.incidents.probability << ',' << c.incidents.interval << ','
       << c.incidents.intensity << ',' << c.incidents.scale << ',' << m.revisits;
@@ -72,34 +73,8 @@ Status advanceTimed(Simulation& simulation, int ticks, double& cpuMs) {
     return {};
 }
 
-// Контрольный BFS выполняется только при выгрузке, когда симуляция уже завершена.
-// Непроходимые вершины помечены заранее, текущую занятость людьми не учитываем.
-static Result<DynamicArray<int>> physicalExitDistances(const Simulation& sim) {
-    const auto& b = sim.layout();
-    const auto& cells = sim.state().cells;
-    auto bfs = PrepareBfs(cells.GetSize());
-    if (!bfs) return std::unexpected(bfs.error());
-    DynamicArray<int> steps;
-    if (auto sized = steps.Resize(cells.GetSize()); !sized) return std::unexpected(sized.error());
-    int count = 0;
-    for (int i = 0; i < cells.GetSize(); ++i) {
-        const auto tile = b.tile(VertexId(i));
-        const bool exit = (tile == Tile::Exit || tile == Tile::Pad) && !impassable(cells[i]);
-        steps[i] = exit ? 0 : -1;
-        bfs->visited[i] = exit || impassable(cells[i]);
-        if (exit) bfs->order[count++] = VertexId(i);
-    }
-    const int exits = count;
-    if (auto result = TraverseBreadthFirst(b.graph(), *bfs, count); !result) return std::unexpected(result.error());
-    for (int j = exits; j < count; ++j) {
-        const int i = bfs->order[j].Index();
-        steps[i] = steps[bfs->predecessor[i].vertex.Index()] + 1;
-    }
-    return steps;
-}
-
-Result<RunResult> runExperiment(const Scenario& scenario, Strategy strategy, std::ostream* roster) {
-    auto sim = Simulation::create(scenario, strategy);
+Result<RunResult> runExperiment(const Scenario& scenario, std::ostream* roster) {
+    auto sim = Simulation::create(scenario);
     if (!sim) return std::unexpected(sim.error());
     double ms{};
     if (auto completed = advanceTimed(*sim, sim->settings().limit, ms); !completed)
@@ -112,7 +87,7 @@ Result<RunResult> runExperiment(const Scenario& scenario, Strategy strategy, std
             const auto& traits = start.traits;
             const auto& agent = sim->agents()[i];
             const auto& m = agent.metrics;
-            *roster << strategy.name << ',' << i << ',' << start.at.Index() << ',' << start.heading << ','
+            *roster << navigationModel << ',' << i << ',' << start.at.Index() << ',' << start.heading << ','
                     << int(traits.familiarity) << ',' << traits.model << ',' << traits.speed << ','
                     << traits.selfishness << ',' << traits.radius << ',' << traits.angle << ',';
             if (m.evacuationTick >= 0) *roster << m.evacuationTick;
@@ -120,9 +95,14 @@ Result<RunResult> runExperiment(const Scenario& scenario, Strategy strategy, std
                     << ',' << m.scanTicks << ',' << m.waitTicks << ',' << m.exploreTicks << ',' << m.cycles
                     << ',' << m.revisits << ',' << m.stalls << ',' << agent.knowledge.discoveries
                     << ',' << agent.knowledge.lastProgress << ',' << int(agent.navigation.reason)
-                    << ',' << traits.recognition << ',' << m.goalReached << ',' << m.failedSearches << ',' << m.conflicts
+                    << ',' << traits.recognition << ',' << m.goalReached << ',' << m.conflicts
                     << ',' << agent.motion.blockedTicks << ',' << agent.navigation.replannedAt
                     << ',' << agent.motion.at.Index() << ',' << int(agent.state) << ',';
+            const auto& c = agent.cognition;
+            *roster << int(c.intent.kind) << ',' << c.intent.key.at.Index() << ',' << c.intent.score
+                    << ',' << c.intent.since << ',' << int(c.outcome) << ',' << int(c.cause)
+                    << ',' << agent.knowledge.level.relative << ',' << agent.knowledge.lastFact
+                    << ',' << c.branches.size() << ',' << c.branches.bytes() << ',' << c.loops << ',' << c.searches << ',';
             if (m.evacuationTick < 0) *roster << (*distance)[agent.motion.at.Index()];
             *roster << '\n';
         }

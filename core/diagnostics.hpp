@@ -1,21 +1,18 @@
 #pragma once
-#include "world.hpp"
+#include "cognition.hpp"
 
 namespace evac {
 struct CellTelemetry {
     uint32_t visits{}, conflicts{}, evacuated{};
 };
 
-enum class SearchKind { None, Frontier, Dijkstra };
 struct SearchTrace {
     static constexpr int capacity = 1024;
-    SearchKind kind{};
-    int tick{}, count{};
+    int tick{-1}, count{};
     VertexId target{-1};
     VertexId vertices[capacity];
 
-    void begin(SearchKind algorithm, int now) {
-        kind = algorithm;
+    void begin(int now) {
         tick = now;
         target = VertexId(-1);
         count = 0;
@@ -31,11 +28,13 @@ struct AgentTrace {
     int agent{-1}, size{}, cursor{};
     VertexId history[capacity];
     SearchTrace search;
+    Candidate choices[4];
+    int choiceCount{};
 
     void select(int id) {
         agent = id;
-        size = cursor = 0;
-        search.begin(SearchKind::None, 0);
+        size = cursor = choiceCount = 0;
+        search.begin(-1);
     }
     void visit(VertexId vertex) {
         if (size && history[(cursor + capacity - 1) % capacity] == vertex) return;

@@ -8,18 +8,16 @@ constexpr int flightPeriod = 300, arrivalDelay = 120, departureDelay = 200;
 constexpr int reactionTicks = 20, scanInterval = 3, idleReviewInterval = 6;
 constexpr int maxPadWait = flightPeriod + departureDelay - arrivalDelay;
 }
-Result<Simulation> Simulation::create(const Building& b, Config c, Strategy strategy) {
+Result<Simulation> Simulation::create(const Building& b, Config c) {
     auto scenario = Scenario::create(b, c);
     if (!scenario) return std::unexpected(scenario.error());
-    return create(*scenario, strategy);
+    return create(*scenario);
 }
 
-Result<Simulation> Simulation::create(const Scenario& scenario, Strategy strategy) {
+Result<Simulation> Simulation::create(const Scenario& scenario) {
     if (scenario.settings().people != scenario.population().GetSize())
         return Fail(ErrorCode::InvalidState, "Население сценария недоступно.");
-    if (!strategy.name || !strategy.explore)
-        return Fail(ErrorCode::InvalidArgument, "Неизвестная стратегия.");
-    Simulation sim(scenario.layout(), scenario.settings(), strategy);
+    Simulation sim(scenario.layout(), scenario.settings());
     if (auto init = sim.prepare(scenario); !init) return std::unexpected(init.error());
     return sim;
 }
@@ -54,10 +52,6 @@ Status Simulation::spawnPopulation(const Scenario& scenario) {
     return {};
 }
 
-Status Simulation::prepareEvent(Event e) {
-    if (fault) return std::unexpected(*fault);
-    return events.prepare(building, clock, e);
-}
 Status Simulation::schedule(Event e) {
     if (fault) return std::unexpected(*fault);
     return events.add(building, clock, e);
@@ -80,6 +74,11 @@ Status Simulation::watchAgent(int id) {
 void Simulation::evacuate(Agent& a) {
     assert(a.metrics.evacuationTick < 0 && !a.moving());
     world.cells[a.motion.at.Index()].occupant.reset();
+    if (a.cognition.intent.kind == Goal::Exit) {
+        a.cognition.outcome = Outcome::Reached;
+        a.cognition.intent.progress = clock;
+        a.cognition.intent.remaining = 0;
+    }
     a.state = State::Evacuated;
     a.metrics.evacuationTick = clock;
     ++evacuated;
@@ -94,7 +93,7 @@ Status Simulation::raiseAlarm() {
         auto& agent = people[i];
         const auto reaction = deterministicRoll(config.seed ^ 0x7aff1e0u, 0, i) % reactionTicks;
         agent.motion.readyAt = clock + (agent.moving() ? 0 : int(reaction));
-        agent.navigation.nextGoalSearch = agent.navigation.nextFrontierSearch = clock;
+        agent.navigation.nextGoalSearch = clock;
         agent.navigation.reason = Reason::Reaction;
     }
     if (!building.hasLandingPad()) return {};
@@ -226,7 +225,7 @@ Status Simulation::collectIntent(Agent& agent) {
                                   world.darkFloors[building.point(motion.at).level()]); !result) return result;
     agent.navigation.glance = false;
     search.observer = observedAgent.agent == int(agent.id) ? &observedAgent : nullptr;
-    auto planned = planRoute(agent, strategy, world.alarm, clock, stats, search);
+    auto planned = planRoute(agent, world.alarm, clock, stats, search);
     search.observer = nullptr;
     if (!planned) return planned;
 
@@ -244,7 +243,7 @@ Status Simulation::collectIntent(Agent& agent) {
             } else {
                 knowledge.reviewed(motion.at, clock);
                 route.scans = 0;
-                route.reason = Reason::NoFrontier;
+                route.reason = Reason::ScanComplete;
             }
         }
         motion.readyAt = clock + (route.reason == Reason::Scan ? scanInterval : idleReviewInterval);
@@ -286,13 +285,7 @@ void Simulation::recordWaitingTime() {
         if (a.navigation.reason == Reason::Scan) ++a.metrics.scanTicks;
         if (a.state == State::Exploring) ++a.metrics.exploreTicks;
         const bool stalled = a.knowledge.stalled(clock, world.alarmAt);
-        if (stalled && !a.metrics.stalled) {
-            ++a.metrics.stalls;
-            if (a.navigation.routeReason() == Reason::Frontier && a.navigation.next()) {
-                a.knowledge.reviewed(a.navigation.target(), clock);
-                a.navigation.invalidate(clock);
-            }
-        }
+        if (stalled && !a.metrics.stalled) ++a.metrics.stalls;
         a.metrics.stalled = stalled;
     }
 }

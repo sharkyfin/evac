@@ -223,6 +223,8 @@ Status observe(const Building& b, const Conditions& world, Agent& a,
     const int radius = sightRange(base, smoke, dark);
     const int extent = rangeInCells(radius);
     k.visible.Reset();
+    k.sight = radius;
+    k.dark = dark;
     k.lastObservationTick = tick;
     const int gaze = a.motion.gaze < 0 ? a.motion.heading * 2 : a.motion.gaze;
     const Vision vision{gaze, radius, std::cos(fov * .00872664626)};

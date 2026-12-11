@@ -34,13 +34,6 @@ Result<Event> parseEvent(std::string_view text) {
                  uint8_t(fields[4]), fields[5]};
 }
 
-Result<StrategySelection> parseStrategy(std::string_view value) {
-    if (value == "reactive") return StrategySelection::Reactive;
-    if (value == "frontier") return StrategySelection::Frontier;
-    if (value == "both") return StrategySelection::Both;
-    return Fail(ErrorCode::InvalidArgument, "Неизвестная стратегия.");
-}
-
 Status setConfigOption(Config& config, std::string_view key, std::string_view value) {
     if (key == "--map") {
         if (value == "hospital") config.map = Map::Hospital;
@@ -78,7 +71,7 @@ Status setConfigOption(Config& config, std::string_view key, std::string_view va
     return {};
 }
 
-Status writeRuns(const Scenario& scenario, StrategySelection selection, const char* rosterFile) {
+Status writeRun(const Scenario& scenario, const char* rosterFile) {
     std::ofstream roster;
     if (rosterFile) {
         roster.open(rosterFile);
@@ -86,13 +79,9 @@ Status writeRuns(const Scenario& scenario, StrategySelection selection, const ch
         roster << rosterHeader();
     }
 
-    std::cout << csvHeader();
-    for (int i = 0; i < strategyCount; ++i) {
-        if (!selects(selection, i)) continue;
-        auto run = runExperiment(scenario, comparedStrategies[i], rosterFile ? &roster : nullptr);
-        if (!run) return std::unexpected(run.error());
-        std::cout << run->csv;
-    }
+    auto run = runExperiment(scenario, rosterFile ? &roster : nullptr);
+    if (!run) return std::unexpected(run.error());
+    std::cout << csvHeader() << run->csv;
     if (rosterFile) {
         roster.close();
         if (!roster) return Fail(ErrorCode::Io, "Ошибка записи профилей.");
@@ -102,7 +91,7 @@ Status writeRuns(const Scenario& scenario, StrategySelection selection, const ch
 }
 
 Status writeHelp() {
-    std::cout << "evac --map hospital|bunker|evolution --strategy reactive|frontier|both "
+    std::cout << "evac --map hospital|bunker|evolution "
                  "--seed N --people N --ticks N --alarm N --employees % --visitors % "
                  "--selfish % --vision m --fov deg --hazards 0|1 --capacity N --speed-percent N "
                  "--agents profiles.csv --event tick:type:vertex[:scale[:intensity[:duration]]] --profile 0|1 "
@@ -116,7 +105,6 @@ Status writeHelp() {
 
 Status run(int argc, char** argv) {
     Config config;
-    auto selection = StrategySelection::Both;
     const char* rosterFile = nullptr;
     DynamicArray<Event> manual;
     for (int i = 1; i < argc; i += 2) {
@@ -130,17 +118,13 @@ Status run(int argc, char** argv) {
             auto event = parseEvent(value);
             if (!event) return std::unexpected(event.error());
             if (auto added = manual.Append(*event); !added) return added;
-        } else if (key == "--strategy") {
-            auto strategy = parseStrategy(value);
-            if (!strategy) return std::unexpected(strategy.error());
-            selection = *strategy;
         } else if (auto option = setConfigOption(config, key, value); !option) {
             return option;
         }
     }
     auto scenario = Scenario::create(config, manual);
     if (!scenario) return std::unexpected(scenario.error());
-    return writeRuns(*scenario, selection, rosterFile);
+    return writeRun(*scenario, rosterFile);
 }
 } // namespace
 

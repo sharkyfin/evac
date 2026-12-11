@@ -27,9 +27,9 @@ try {
     timeout: 90000,
   });
   assert.equal(await get('floors').locator('button').count(), 9);
-  assert.deepEqual(await get('mode').locator('option').allTextContents(), ['Frontier', 'Reactive Greedy']);
+  assert.deepEqual(await page.locator('.choice select').evaluateAll(nodes => nodes.map(n => n.id)), ['map']);
+  assert.equal(await page.locator('.choice button').count(), 0);
   assert.equal(await get('research').locator('summary').textContent(), 'Информация');
-  assert.equal(await get('compareToggle').getAttribute('aria-pressed'), 'false');
   assert.equal(await get('mapSize').textContent(), '80 × 80');
   assert.equal(await get('vision').inputValue(), '24');
   assert.equal(await get('vision').getAttribute('max'), '36');
@@ -97,7 +97,21 @@ try {
     if (floor === '1') await snap('bunker-entrance');
   }
   await page.getByRole('button', { name: 'Этаж −1', exact: true }).click();
-  await get('mode').selectOption('0');
+  if (!(await get('research').evaluate((panel) => panel.open))) await get('research').locator('summary').click();
+  await get('search').click();
+  await get('alarm').click();
+  await page.waitForFunction(() => document.querySelector('#scores p'));
+  await get('play').click();
+  await get('scores').locator('summary').click();
+  assert.match(await get('agentInfo').textContent(), /Затраты.*путь.*дым/u);
+  if (!(await get('stats').evaluate((panel) => panel.open))) await get('stats').locator('summary').click();
+  await get('memory').click();
+  assert.equal(await get('planTitle').textContent(), 'Память агента');
+  await snap('cognitive');
+  await get('memory').click();
+  await get('dismiss').click();
+  await get('search').click();
+  await get('research').locator('summary').click();
   await get('reset').click();
   assert.equal(await get('time').textContent(), '00:00');
   await get('options').click();
@@ -109,19 +123,9 @@ try {
   await get('visitors').fill('35');
   await get('people').fill('20');
   await get('form').locator('button.primary').click();
-  await get('compareToggle').focus();
-  await page.keyboard.press('Space');
-  assert.equal(await get('compareToggle').getAttribute('aria-pressed'), 'true');
-  assert.equal(await get('mode').isDisabled(), true);
   await get('alarm').click();
   await page.waitForFunction(() => document.querySelector('#time').textContent >= '00:03');
   await get('play').click();
-  const buttons = get('comparison').locator('button');
-  assert.equal(await buttons.count(), 2);
-  const time = await get('time').textContent();
-  await buttons.nth(1).click();
-  assert.equal(await get('time').textContent(), time);
-  await snap('comparison');
   if (!(await get('research').evaluate((panel) => panel.open)))
     await get('research').locator('summary').click();
   await get('density').click();
@@ -139,15 +143,11 @@ try {
   const download = page.waitForEvent('download');
   await get('csv').click();
   const csv = await readFile(await (await download).path(), 'utf8');
-  assert.match(csv, /Reactive,20,/);
-  assert.match(csv, /Frontier,20,/);
   const rows = csv.trim().split('\n');
-  assert.equal(rows.length, 3);
-  assert.equal(rows[1].split(',')[14], rows[2].split(',')[14]);
-  await get('compareToggle').click();
-  assert.equal(await get('mode').inputValue(), '0');
-  assert.equal(await get('mode').isEnabled(), true);
-  assert.equal(await get('compareToggle').getAttribute('aria-pressed'), 'false');
+  assert.equal(rows.length, 2);
+  assert.equal(rows[1].split(',').length, rows[0].split(',').length);
+  assert.match(rows[1], /,Cognitive,20,/);
+  await get('reset').click();
   assert.equal(await get('time').textContent(), '00:00');
   if (!(await get('research').evaluate((panel) => panel.open))) await get('research').locator('summary').click();
   assert.match(await get('layoutInfo').textContent(), /Seed 42.*помещений [1-9]/u);
@@ -157,10 +157,8 @@ try {
   assert.equal(await get('time').textContent(), '00:00');
 
   await page.setViewportSize({ width: 360, height: 800 });
-  const [toggle, mode, choice] = await Promise.all([
-    get('compareToggle').boundingBox(), get('mode').boundingBox(), page.locator('.choice').boundingBox(),
-  ]);
-  assert.ok(toggle.x >= mode.x + mode.width && toggle.x + toggle.width <= choice.x + choice.width);
+  const [map, choice] = await Promise.all([get('map').boundingBox(), page.locator('.choice').boundingBox()]);
+  assert.ok(map.x >= choice.x && map.x + map.width <= choice.x + choice.width && choice.x + choice.width <= 360);
   const batches = await page.evaluate(async () => {
     const { default: init } = await import('/wasm/engine.mjs');
     const wasm = await init(),
@@ -175,19 +173,19 @@ try {
       if (noScene.ok || typeof noScene.code !== 'number' || !noScene.message)
         throw Error('WASM не вернул типизированную ошибку пустой сессии.');
       for (const session of [a, b]) {
-        check(session.reset(1, 2, 10, 7, 30, 30, 40, 4, 120, true, 200, 8, 100, 0, 65, 240, 2, 3));
+        check(session.reset(1, 10, 7, 30, 30, 40, 4, 120, true, 200, 8, 100, 65, 240, 2, 3));
         const outOfRange = session.step(-1);
         if (outOfRange.ok || typeof outOfRange.code !== 'number' || outOfRange.code === noScene.code)
           throw Error('Ошибки состояния и диапазона должны различаться.');
         check(session.step(25));
-        if (check(session.snapshot(0)).tick !== 0) throw Error('На паузе изменилось время.');
+        if (check(session.snapshot()).tick !== 0) throw Error('На паузе изменилось время.');
         check(session.play(true));
         check(session.alarm());
       }
       for (let id = 0; id < 10; id++) {
-        const left = check(a.inspect(0, id, 0)), right = check(a.inspect(1, id, 0));
+        const left = check(a.inspect(id, 0)), right = check(b.inspect(id, 0));
         for (const key of ['radius', 'angle', 'recognition', 'speed'])
-          if (!Number.isFinite(left[key]) || left[key] !== right[key]) throw Error('Разные профили в A/B');
+          if (!Number.isFinite(left[key]) || left[key] !== right[key]) throw Error('Разные профили при повторном запуске');
         if (left.sightRange !== left.radius) throw Error('Неверная дальность при нормальном освещении.');
       }
       const geometry = check(a.geometry());
@@ -200,33 +198,31 @@ try {
         throw Error('Некорректные уровни бункера.');
       for (const board of geometry.exitBoards)
         if (geometry.tiles[board] !== 9) throw Error('Табличка размещена вне выхода.');
-      check(a.watch(0, 0));
-      check(a.layers(0, 0));
+      check(a.watch(0));
+      check(a.layers(0));
       const target = check(a.eventTargets(10, 0))[0][0];
       for (const session of [a, b]) {
         check(session.incident(10, target, 2, 3, 120, 10));
         check(session.incident(11, target, 2, 3, 120, 80));
       }
-      const original = check(a.snapshot(0));
+      const original = check(a.snapshot());
       if (!(original.people instanceof Float64Array) || original.people.length !== 10 * original.peopleStride)
         throw Error('Неверный формат снимка.');
       const saved = Array.from(original.people);
       check(a.step(20));
-      if (!check(a.snapshot(0)).dark[0] || !check(a.snapshot(1)).dark[0]) throw Error('Свет не выключился в обоих прогонах.');
+      if (!check(a.snapshot()).dark[0] || check(b.snapshot()).dark[0]) throw Error('Нарушена независимость прогонов.');
       for (let id = 0; id < 10; id++) {
-        const info = check(a.inspect(0, id, 0));
+        const info = check(a.inspect(id, 0));
         if (info.dark && info.radius > 1 && info.sightRange >= info.radius)
           throw Error('Сектор взгляда не уменьшился в темноте.');
       }
       check(a.step(80));
-      if (check(a.snapshot(0)).dark[0]) throw Error('Освещение не восстановилось.');
-      if (!check(a.inspect(0, 0, 0)).history.length) throw Error('Не записана траектория агента.');
+      if (check(a.snapshot()).dark[0]) throw Error('Освещение не восстановилось.');
+      if (!check(a.inspect(0, 0)).history.length) throw Error('Не записана траектория агента.');
       for (let i = 0; i < 20; i++) check(b.step(5));
       if (JSON.stringify(original.people) !== JSON.stringify(new Float64Array(saved)))
         throw Error('Следующий такт изменил уже полученный снимок.');
-      return [0, 1].every(
-        (mode) => JSON.stringify(check(a.snapshot(mode))) === JSON.stringify(check(b.snapshot(mode))),
-      );
+      return JSON.stringify(check(a.snapshot())) === JSON.stringify(check(b.snapshot()));
     } finally {
       a.delete();
       b.delete();
@@ -244,7 +240,7 @@ try {
     try {
       const observed = [];
       for (const [map, from, to] of [[1, 3, 4], [2, 7, 8]]) {
-        check(sim.reset(map, 1, 40, 42, 100, 0, 0, 6, 120, false, 1400, 1, 100, 0, 65, 240, 2, 3));
+        check(sim.reset(map, 40, 42, 100, 0, 0, 6, 120, false, 1400, 1, 100, 65, 240, 2, 3));
         const { levels, tiles, width, height } = check(sim.geometry());
         const at = levels[to].height, below = levels[from].height;
         if (map === 2) {
@@ -259,7 +255,7 @@ try {
         let crossed = false, rescued = false, boarded = false;
         for (let tick = 0; tick < 1400 && !(crossed && rescued && (map === 1 || boarded)); tick += 4) {
           check(sim.step(4));
-          const snap = check(sim.snapshot(1));
+          const snap = check(sim.snapshot());
           if (snap.passengers > 1) throw Error('Вертолёт превысил вместимость.');
           rescued ||= snap.evacuated > 0;
           boarded ||= snap.passengers === 1;
@@ -268,7 +264,7 @@ try {
             if (lower !== from || upper !== to) continue;
             if (elevation < below || elevation > at) throw Error('Координата агента вне лестничного марша.');
             if (!crossed && elevation > below && elevation < at) {
-              const info = check(sim.inspect(1, id, to));
+              const info = check(sim.inspect(id, to));
               if (info.route[0][2] !== from) throw Error('Инспектор и координаты марша расходятся.');
               crossed = true;
             }
@@ -283,7 +279,7 @@ try {
   });
   assert.deepEqual(crossings, [true, true], 'Марши 0 → 1 и 8 → 9, посадка и ограничение вместимости');
   assert.deepEqual(errors, []);
-  console.log('WASM, 3 карты, этажи, пауза, тревога, события, инспектор, валидация, A/B и CSV — пройдено.');
+  console.log('WASM, 3 карты, этажи, пауза, тревога, события, инспектор, валидация, воспроизводимость и CSV — пройдено.');
 } finally {
   await browser.close();
 }

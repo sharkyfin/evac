@@ -61,7 +61,7 @@ Status Scenario::recallArrival(Agent& agent) const {
     const auto roll = deterministicRoll(config.seed ^ 0x3d7ab91u, 0, int(agent.id));
     auto atEntrance = [&](VertexId v) { return building.cell(building.point(v)).exitBoard; };
     // Воспоминание — непрерывный фрагмент фактически пройденного пути.
-    // Бюджет зависит от человека и одинаков в A/B.
+    // Бюджет зависит от человека и воспроизводится при том же seed.
     constexpr int minRememberedSteps = 18, extraRememberedSteps = 70;
     const int steps = minRememberedSteps + int((roll >> 8) % extraRememberedSteps);
     auto cursor = agent.motion.at;
@@ -78,6 +78,7 @@ Status Scenario::recallArrival(Agent& agent) const {
         if (sign && sign->street) {
             agent.knowledge.level.read(sign->number, true, LevelSource::Prior);
             agent.knowledge.level.crossed(knownLevels);
+            agent.knowledge.level.relative = 0;
         }
         return agent.knowledge.recognizeExit(cursor);
     }

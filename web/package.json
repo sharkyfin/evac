@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "wasm": "emcmake cmake -S .. -B ../build-wasm -DCMAKE_BUILD_TYPE=Release && cmake --build ../build-wasm --target engine --parallel 4",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview"
@@ -13,6 +14,6 @@
   },
   "devDependencies": {
     "playwright-core": "1.58.2",
-    "vite": "7.1.12"
+    "vite": "7.3.8"
   }
 }

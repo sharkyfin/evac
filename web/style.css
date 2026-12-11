@@ -50,8 +50,7 @@ main,
 .transport,
 .bottom,
 .paneltitle,
-.numbers,
-#comparison {
+.numbers {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -75,22 +74,6 @@ main,
 #map {
   font-size: 17px;
   letter-spacing: -0.4px;
-}
-.algorithm-choice {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 5px;
-  padding-left: 4px;
-  border-left: 1px solid #59636d;
-}
-#mode { color: #d3caff; min-width: 0; }
-#mode:disabled { opacity: 0.58; }
-#compareToggle { padding-inline: 8px; flex: none; }
-#compareToggle[aria-pressed="true"] {
-  background: #4a3c6b;
-  border-color: #9c83d9;
-  color: #fff;
 }
 option {
   background: #252c33;
@@ -310,8 +293,7 @@ details[open] summary::after {
   margin-top: 15px;
 }
 .numbers span,
-.paneltitle span,
-#comparison {
+.paneltitle span {
   font-size: 12px;
   color: #bbc5cf;
 }
@@ -330,11 +312,6 @@ details[open] summary::after {
 }
 #mini {
   height: 150px;
-}
-#comparison button {
-  font-size: 11px;
-  flex: 1;
-  padding: 5px;
 }
 .formerror,
 #error {
@@ -411,6 +388,18 @@ input[type='number'] {
   line-height: 1.65;
   color: #ced5df;
 }
+#agentInfo .decision {
+  display: grid;
+  gap: 5px;
+  padding: 9px 0;
+  margin-block: 6px;
+  border-block: 1px solid #48505c;
+  font-variant-numeric: tabular-nums;
+}
+.decision b { color: #cced9a; }
+.decision small { color: #b6c3d6; line-height: 1.4; }
+.decision summary { cursor: pointer; color: #d3caff; }
+.decision p { margin: 4px 0 7px; }
 #agentInfo strong {
   font-size: 17px;
   color: white;
@@ -485,8 +474,6 @@ input[type='number'] {
   .transport {
     max-width: calc(100vw - 20px);
   }
-  #map { max-width: 42vw; }
-  #mode { max-width: 34vw; }
   .pill {
     display: none;
   }
@@ -567,7 +554,6 @@ input[type='number'] {
 }
 #exitReport { max-height: 7em; overflow: auto; white-space: pre-line; font-variant-numeric: tabular-nums; }
 #settings, #eventDialog, #logDialog { max-height: 86dvh; overflow: auto; }
-.mode-field { display: grid; gap: 6px; margin-top: 10px; }
 .incident-settings { margin-top: 10px; }
 .incident-settings summary { font-size: 12px; }
 #logList {

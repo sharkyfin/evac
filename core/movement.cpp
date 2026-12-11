@@ -72,7 +72,7 @@ Status Movement::completeTransit(Agent& agent, VertexId target) {
     ++wayfinding.steps;
     const Tile destination = building.cell(to).tile;
     wayfinding.glance = source.tile == Tile::Door || (source.tile == Tile::Flight && destination == Tile::Stair);
-    if (wayfinding.target() == target && wayfinding.routeReason() == Reason::Frontier)
+    if (wayfinding.target() == target && wayfinding.routeReason() == Reason::Explore)
         wayfinding.scanAt = target;
     wayfinding.scans = 0;
     const bool revisiting = agent.knowledge.visitedAt(target) != Memory::never;
@@ -113,7 +113,7 @@ void Movement::startTransit(Agent& agent, VertexId target, bool pushed) {
         agent.state = State::Stumble;
     } else {
         route.advance();
-        agent.state = route.reason == Reason::Frontier || route.reason == Reason::LocalStep
+        agent.state = route.reason == Reason::Explore || route.reason == Reason::LocalStep
             ? State::Exploring : State::Following;
     }
 }

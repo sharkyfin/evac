@@ -42,7 +42,12 @@ Status RelaxOutgoing(const G& graph, VertexId current, Weight& weight,
         if (settled[next]) return {};
 
         Cost edgeCost{};
-        if (auto read = ReadWeight(graph.EdgeData(edge), weight, edgeCost); !read) return read;
+        auto directed = [&](const auto& base) {
+            if constexpr (requires { weight(current, neighbor, edge, base); })
+                return weight(current, neighbor, edge, base);
+            else return weight(base);
+        };
+        if (auto read = ReadWeight(graph.EdgeData(edge), directed, edgeCost); !read) return read;
         Cost candidate{};
         if (!TryAddDistance(distance, edgeCost, candidate)) {
             if (overflowPolicy == DistanceOverflowPolicy::Skip) return {};
@@ -177,9 +182,13 @@ class DijkstraWorkspace {
     DistanceQueue<Cost> queue;
 
 public:
-    template <class G, class Weight, class Goal, class OnSettle>
-    [[nodiscard]] Result<Path> Nearest(const G& graph, VertexId start, Weight weight, Goal goal,
-                                       OnSettle onSettle) {
+    [[nodiscard]] Result<Path> Route(VertexId target) const {
+        if (!target.Fits(settled.GetSize())) return Fail(ErrorCode::OutOfRange, "Unknown target");
+        if (!settled[target.Index()]) return Path{};
+        return RestorePath(paths, target);
+    }
+    template <class G, class Weight, class Stop, class OnSettle>
+    [[nodiscard]] Status Search(const G& graph, VertexId start, Weight weight, Stop stop, OnSettle record) {
         if (!start.Fits(graph.VertexCount()))
             return Fail(ErrorCode::OutOfRange, "Вершина с таким ID отсутствует.");
         if (paths.distance.GetSize() != graph.VertexCount()) {
@@ -201,14 +210,24 @@ public:
         paths.start = start;
         paths.edgeCount = graph.EdgeCount();
         paths.distance[start.Index()] = {Cost{}, true};
+        auto onSettle = [&](VertexId v) {
+            const int i = v.Index();
+            return record(v, paths.distance[i].value, v == start ? Predecessor{} : paths.predecessor[i]);
+        };
+        return ScanHeap(graph, weight, paths, settled, onSettle, DistanceOverflowPolicy::Report,
+                        stop, queue, &touched);
+    }
+
+    template <class G, class Weight, class Goal, class OnSettle>
+    [[nodiscard]] Result<Path> Nearest(const G& graph, VertexId start, Weight weight, Goal goal,
+                                       OnSettle onSettle) {
         std::optional<VertexId> target;
-        auto found = ScanHeap(graph, weight, paths, settled, onSettle, DistanceOverflowPolicy::Report,
-                              [&](VertexId v) {
-                                  if (!goal(v)) return false;
-                                  target = v;
-                                  return true;
-                              }, queue, &touched);
+        auto found = Search(graph, start, weight, [&](VertexId v) {
+            if (!goal(v)) return false;
+            target = v;
+            return true;
+        }, [&](VertexId v, Cost, Predecessor) { return onSettle(v); });
         if (!found) return std::unexpected(found.error());
-        return target ? RestorePath(paths, *target) : Result<Path>(Path{});
+        return target ? Route(*target) : Result<Path>(Path{});
     }
 };

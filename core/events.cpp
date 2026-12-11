@@ -58,13 +58,9 @@ Status validateEvent(const Building& building, int clock, Event event) {
 }
 } // namespace
 
-Status EventSchedule::prepare(const Building& building, int clock, Event e) {
-    if (auto s = validateEvent(building, clock, e); !s) return s;
-    return events.ReserveForAppend();
-}
 Status EventSchedule::add(const Building& building, int clock, Event e) {
-    if (auto s = prepare(building, clock, e); !s)
-        return s;
+    if (auto s = validateEvent(building, clock, e); !s) return s;
+    if (auto s = events.ReserveForAppend(); !s) return s;
     const int end = events.GetSize();
     if (end == cursor || events[end - 1].tick <= e.tick) return events.Append(e);
     int first = cursor, last = end;

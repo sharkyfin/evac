@@ -11,6 +11,8 @@ add_library(evac_core
   core/knowledge.cpp
   core/perception.cpp
   core/routing.cpp
+  core/cognition.cpp
+  core/decision.cpp
   core/movement.cpp
   core/simulation.cpp
   core/analytics.cpp

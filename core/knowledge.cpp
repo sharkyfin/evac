@@ -45,6 +45,7 @@ Status Knowledge::learn(EdgeId e) {
         return Fail(ErrorCode::NotFound, "Концы ребра ещё неизвестны.");
     auto slot = edges.edit(e.Index() / 8);
     if (!slot) return std::unexpected(slot.error());
+    learned(std::max(0, lastObservationTick));
     **slot |= 1u << (e.Index() % 8);
     mapChanged = true;
     if (lastObservationTick >= 0) lastProgress = lastObservationTick;
@@ -75,12 +76,14 @@ Status Knowledge::learnCell(VertexId v, std::optional<bool> blocked, int tick) {
     if (!staff && !memory.known) {
         memory.known = true;
         ++discoveries;
+        learned(tick);
         lastProgress = tick;
         mapChanged = true;
     }
     if (blocked) {
         const bool changed = (memory.forbidden && memory.freshness(tick) == Observation::Current) != *blocked;
         hazardsChanged |= changed;
+        reopened |= changed && !*blocked;
         mapChanged |= changed;
         memory.forbidden = *blocked;
         memory.observed = tick;
@@ -101,7 +104,9 @@ Status Knowledge::recognizeExit(VertexId vertex) {
     (**entry).exit = true;
     (**entry).pad = tile == Tile::Pad;
     ++exits;
+    learned(std::max(0, lastObservationTick));
     lastExit = vertex;
+    lastExitLevel = level.relative;
     news = Cue::Exit;
     mapChanged = true;
     if (lastObservationTick >= 0) lastProgress = lastObservationTick;
@@ -119,6 +124,9 @@ Status Knowledge::observeCell(VertexId vertex, bool blocked, int tick, uint8_t s
     if (auto learned = learnCell(vertex, blocked, tick); !learned) return learned;
     auto entry = edit(vertex);
     if (!entry) return std::unexpected(entry.error());
+    smokeChanged |= (**entry).smoke != smoke;
+    crowdChanged |= (**entry).occupied != occupied;
+
     (**entry).smoke = smoke;
     (**entry).occupied = occupied;
     return {};
@@ -150,7 +158,10 @@ Status Knowledge::readLandmark(int id, const Landmark& sign) {
     auto apply = [&] {
         const auto previous = level.towardsStreet();
         level.read(sign.number, sign.street);
-        if (sign.streetReference) level.street = sign.streetReference;
+        if (sign.streetReference) {
+            level.street = sign.streetReference;
+            level.streetSource = LevelSource::Observed;
+        }
         if (previous != level.towardsStreet()) news = std::max(news, Cue::Stair);
     };
     for (int i = 0; i < readSigns.GetSize(); ++i)
@@ -166,6 +177,7 @@ Status Knowledge::readLandmark(int id, const Landmark& sign) {
             break;
         }
     apply();
+    learned(lastObservationTick);
     lastProgress = lastObservationTick;
     return {};
 }
@@ -175,6 +187,7 @@ Status Knowledge::noticeLandmark(int id, VertexId at) {
     for (int i = 0; i < unreadSigns.GetSize(); ++i)
         if (unreadSigns[i].id == id) return {};
     if (auto added = unreadSigns.Append({id, at}); !added) return added;
+    learned(lastObservationTick);
     news = std::max(news, Cue::Sign);
     lastProgress = lastObservationTick;
     mapChanged = true;
@@ -194,8 +207,8 @@ Status Knowledge::recognize(VertexId v, Place place, int tick) {
     auto entry = edit(v);
     if (!entry) return std::unexpected(entry.error());
     (**entry).place = place;
+    learned(tick);
     if (place == Place::Door) {
-        knowsDoor = true;
         news = std::max(news, Cue::Door);
     }
     if ((**entry).stairDirection()) {
@@ -204,7 +217,7 @@ Status Knowledge::recognize(VertexId v, Place place, int tick) {
     }
     return {};
 }
-bool Knowledge::frontier(VertexId v, int tick) const {
+bool Knowledge::needsScan(VertexId v, int tick) const {
     const auto memory = recall(v);
     if (!memory.known || memory.inspected == 15 || memory.place == Place::Flight) return false;
     for (auto review : reviews)

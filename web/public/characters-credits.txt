@@ -3,4 +3,4 @@ https://quaternius.com/packs/ultimatedanimatedcharacter
 https://creativecommons.org/publicdomain/zero/1.0/
 The official download folder lists the glTF versions. Mirrored source files used for this build:
 https://github.com/AbrahamBrookes/hey-you-steal-that-bling/tree/5b8a8c0dc26f10b66769135b27bef27a3e666aba/stolen_assets/Quaternius-characters
-Conversion and animation selection: scripts/characters.py.
+The bundled GLB files include the Idle, Walk, Run, SitDown and RecieveHit clips. Root translation is controlled by EVAC.

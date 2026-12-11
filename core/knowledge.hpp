@@ -10,16 +10,23 @@ enum class LevelSource { Unknown, Observed, Inferred, Prior };
 struct LevelBelief {
     std::optional<int> level, street;
     LevelSource source{LevelSource::Unknown};
-    int confidence{};
+    int confidence{}, relative{};
+    std::optional<int> lastRead;
+    LevelSource streetSource{LevelSource::Prior};
+    int streetConfidence() const { return street ? 100 : 20; }
 
     void read(int value, bool atStreet, LevelSource origin = LevelSource::Observed) {
         level = value;
+        if (origin == LevelSource::Observed) lastRead = value;
+        if (atStreet) streetSource = origin;
         if (atStreet) street = value;
         source = origin;
         confidence = 100;
     }
     void crossed(int direction) {
-        if (!level || !direction) return;
+        if (!direction) return;
+        relative += direction;
+        if (!level) return;
         *level += direction;
         source = LevelSource::Inferred;
         if (confidence > 40) confidence -= 10;
@@ -116,7 +123,13 @@ public:
     int lastObservationTick{-1}, exits{};
     VertexId returnTo{-1}, lastExit{-1};
     Cue news{Cue::None};
-    bool knowsDoor{};
+    int revision{}, lastFact{}, sight{}, lastExitLevel{};
+    bool dark{}, smokeChanged{}, crowdChanged{}, reopened{};
+    void learned(int tick) { ++revision; lastFact = tick; }
+    int localRevision(VertexId v) const {
+        const auto m = recall(v);
+        return (m.stairDirection() ? 0 : m.inspected) | (int(m.place) << 4) | (m.smoke << 8) | (m.forbidden << 10) | (m.exit << 11);
+    }
     bool mapChanged{true}, hazardsChanged{};
 
     [[nodiscard]] Status initialize(const Building&, bool staff);
@@ -133,9 +146,15 @@ public:
     [[nodiscard]] Status readLandmark(int id, const Landmark&);
     [[nodiscard]] Status noticeLandmark(int id, VertexId at);
     bool canApproachLandmark(VertexId, int tick) const;
-    bool frontier(VertexId, int tick) const;
+    bool needsScan(VertexId, int tick) const;
     void reviewed(VertexId, int tick);
     Memory recall(VertexId) const;
+    Memory observed(VertexId v) const { return v.Fits(vertices) ? nodes.read(v.Index()) : Memory{}; }
+    bool familiarExit(VertexId v, bool padAllowed) const {
+        if (!staff || !v.Fits(vertices)) return false;
+        const auto tile = layout->tile(v);
+        return tile == Tile::Exit || (padAllowed && tile == Tile::Pad);
+    }
     bool knows(VertexId v) const { return v.Fits(vertices) && (staff || nodes.read(v.Index()).known); }
     bool knows(EdgeId e) const;
     bool passable(VertexId v, int tick) const;

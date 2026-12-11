@@ -181,7 +181,7 @@ TEST(Building, SimulationKeepsSharedTopologyAfterScenarioDestruction) {
         if (!building) return std::unexpected(building.error());
         auto scenario = Scenario::create(*building, config());
         if (!scenario) return std::unexpected(scenario.error());
-        return Simulation::create(*scenario, reactive);
+        return Simulation::create(*scenario);
     }();
     ASSERT_TRUE(sim) << sim.error().message;
     EXPECT_EQ(sim->layout().graph().VertexCount(), 3);
@@ -189,24 +189,17 @@ TEST(Building, SimulationKeepsSharedTopologyAfterScenarioDestruction) {
     EXPECT_EQ(sim->agents()[0].destination(), VertexId(1));
 }
 
-TEST(Simulation, PropagatesStrategyFailureAndStops) {
-    const Strategy failure{"TestFailure", [](const Exploration&) -> Result<Plan> {
-        return Fail(ErrorCode::InvalidState, "Ошибка тестовой стратегии.");
-    }};
-    auto c = config();
-    c.employees = 0;
-    c.visitors = 0;
-    c.vision = 1;
-    auto buildingResult = fixture(20, 1, "...................E");
-    ASSERT_TRUE(buildingResult) << buildingResult.error().message;
-    auto sim = Simulation::create(*buildingResult, c, failure);
+TEST(Simulation, RejectedEventPreservesTheCurrentRun) {
+    auto building = fixture(4, 1, "...E");
+    ASSERT_TRUE(building);
+    auto sim = Simulation::create(*building, config());
     ASSERT_TRUE(sim);
-    while (sim->tick() < 25 && sim->step()) {}
-    auto stopped = sim->step();
-    ASSERT_FALSE(stopped.has_value());
-    EXPECT_EQ(stopped.error().code, ErrorCode::InvalidState);
-    const int tick = sim->tick();
-    ASSERT_TRUE(!sim->step() && sim->tick() == tick && !sim->schedule({tick, EventType::Alarm, {}}));
+    const int scheduled = sim->script().GetSize();
+    auto invalid = sim->schedule({0, EventType::Smoke, VertexId(-1)});
+    ASSERT_FALSE(invalid);
+    EXPECT_EQ(sim->script().GetSize(), scheduled);
+    ASSERT_TRUE(sim->step());
+    EXPECT_EQ(sim->tick(), 1);
 }
 class BuildingMapTest : public ::testing::TestWithParam<Map> {};
 
@@ -248,9 +241,9 @@ TEST(Scenario, RejectsInvalidConfiguration) {
     ASSERT_TRUE(fixtureResult) << fixtureResult.error().message;
     const auto& b = *fixtureResult;
     auto c = config(0);
-    ASSERT_TRUE(!Simulation::create(b, c, reactive));
+    ASSERT_TRUE(!Simulation::create(b, c));
     c.people = 2;
-    ASSERT_TRUE(!Simulation::create(b, c, reactive));
+    ASSERT_TRUE(!Simulation::create(b, c));
     c.people = 1;
     c.fov = -1;
     ASSERT_TRUE(!validate(c));
@@ -627,7 +620,7 @@ TEST(Perception, StrangerCanSeeAnAnchorBeforeReadingItsFloorNumber) {
     EXPECT_EQ(agent.knowledge.level.level, -2);
 }
 
-TEST(Routing, CurrentFrontierRequestsExplicitScanThenWaitsAfterReview) {
+TEST(Routing, ScanCompletesAndDefersAnExhaustedSector) {
     auto b = fixture(3, 1, "..E");
     ASSERT_TRUE(b);
     Agent stranger;
@@ -635,13 +628,11 @@ TEST(Routing, CurrentFrontierRequestsExplicitScanThenWaitsAfterReview) {
     ASSERT_TRUE(initializeKnowledge(*b, stranger));
     Counters counters;
     SearchWorkspace search;
-    auto plan = exploreFrontier(Exploration(stranger, 0, counters, search));
-    ASSERT_TRUE(plan && std::holds_alternative<Review>(*plan));
-    EXPECT_EQ(std::get<Review>(*plan), Review::Scan);
-    stranger.knowledge.reviewed(stranger.motion.at, 1);
-    plan = exploreFrontier(Exploration(stranger, 2, counters, search));
-    ASSERT_TRUE(plan && std::holds_alternative<Review>(*plan));
-    EXPECT_EQ(std::get<Review>(*plan), Review::NoFrontier);
+    ASSERT_TRUE(planRoute(stranger, true, 0, counters, search));
+    EXPECT_EQ(stranger.navigation.reason, Reason::Scan);
+    ASSERT_TRUE(planRoute(stranger, true, 2, counters, search));
+    EXPECT_EQ(stranger.navigation.reason, Reason::Wait);
+    EXPECT_EQ(stranger.cognition.outcome, Outcome::Exhausted);
 }
 
 TEST(Routing, VisibleUnreadLabelSurvivesACompletedGeometricScan) {
@@ -661,7 +652,7 @@ TEST(Routing, VisibleUnreadLabelSurvivesACompletedGeometricScan) {
     ASSERT_EQ(stranger.knowledge.unreadSigns.GetSize(), 1);
     Counters counters;
     SearchWorkspace search;
-    ASSERT_TRUE(planRoute(stranger, frontier, true, 0, counters, search));
+    ASSERT_TRUE(planRoute(stranger, true, 0, counters, search));
     EXPECT_EQ(stranger.navigation.reason, Reason::Landmark);
     const auto& route = stranger.navigation.path().vertices;
     ASSERT_FALSE(route.IsEmpty());
@@ -787,13 +778,13 @@ TEST(Routing, ReplansAroundBlocksAndRespectsPartialKnowledge) {
     ASSERT_TRUE(initializeKnowledge(b, a));
     Counters counts;
     SearchWorkspace search;
-    ASSERT_TRUE(planRoute(a, frontier, true, 0, counts, search));
+    ASSERT_TRUE(planRoute(a, true, 0, counts, search));
     ASSERT_TRUE(a.navigation.path().vertices.GetCount() == 2 && a.navigation.path().vertices[1] == VertexId(0));
     ASSERT_TRUE(a.knowledge.block(VertexId(0), 1));
-    ASSERT_TRUE(planRoute(a, frontier, true, 1, counts, search));
+    ASSERT_TRUE(planRoute(a, true, 1, counts, search));
     ASSERT_TRUE(a.navigation.path().vertices.GetCount() == 5 && a.navigation.path().vertices[4] == VertexId(5));
     ASSERT_TRUE(a.knowledge.block(VertexId(2), 3));
-    ASSERT_TRUE(planRoute(a, reactive, true, 2, counts, search));
+    ASSERT_TRUE(planRoute(a, true, 2, counts, search));
     ASSERT_TRUE(a.navigation.path().vertices.GetCount() == 0);
     Agent stranger;
     stranger.motion.at = VertexId(1);
@@ -805,8 +796,7 @@ TEST(Routing, ReplansAroundBlocksAndRespectsPartialKnowledge) {
     EXPECT_EQ(local.bearing(stranger.motion.at, VertexId(5)), -1);
     EXPECT_EQ(local.bearing(stranger.motion.at, VertexId(INT_MAX)), -1);
     ASSERT_TRUE(!stranger.knowledge.learn(EdgeId(4)) && !local.EdgeData(EdgeId(4)));
-    // Обеим политикам известен один и тот же коридор. Frontier планирует до дальнего
-    // непросмотренного поворота, Reactive выбирает ровно один соседний шаг.
+    // Цель за границей осмотра достижима только по подтверждённым рёбрам.
     for (int i = 0; i < 4; i++) {
         ASSERT_TRUE(stranger.knowledge.learnCell(VertexId(i)));
         ASSERT_TRUE(stranger.knowledge.inspect(VertexId(i), i == 3 ? 7 : 15));
@@ -814,14 +804,11 @@ TEST(Routing, ReplansAroundBlocksAndRespectsPartialKnowledge) {
     ASSERT_TRUE(stranger.knowledge.block(VertexId(0), 0));
     for (int i = 0; i < 3; i++)
         ASSERT_TRUE(stranger.knowledge.learn(EdgeId(i)));
-    ASSERT_TRUE(planRoute(stranger, reactive, true, 3, counts, search));
-    ASSERT_TRUE(stranger.navigation.path().edges.GetCount() == 1);
-    stranger.navigation.clear();
-    ASSERT_TRUE(planRoute(stranger, frontier, true, 3, counts, search));
+    ASSERT_TRUE(planRoute(stranger, true, 3, counts, search));
     ASSERT_TRUE(stranger.navigation.path().vertices.GetCount() == 3 && stranger.navigation.path().vertices[2] == VertexId(3));
     stranger.navigation.clear();
     ASSERT_TRUE(stranger.knowledge.inspect(VertexId(3), 15));
-    ASSERT_TRUE(planRoute(stranger, frontier, true, 4, counts, search));
+    ASSERT_TRUE(planRoute(stranger, true, 4, counts, search));
     ASSERT_TRUE(stranger.navigation.path().vertices.GetCount() == 0);
 }
 
@@ -829,7 +816,7 @@ TEST(Routing, RemoteUnknownGeometryDoesNotChangeLocalChoices) {
     auto old = fixture(12, 1, "...........E");
     auto extended = fixture(17, 1, "................E");
     ASSERT_TRUE(old && extended);
-    auto next = [](const Building& building, Strategy policy) -> Result<Point> {
+    auto next = [](const Building& building) -> Result<Point> {
         Agent stranger;
         stranger.traits.familiarity = Familiarity::Stranger;
         stranger.motion.at = VertexId(0);
@@ -845,37 +832,33 @@ TEST(Routing, RemoteUnknownGeometryDoesNotChangeLocalChoices) {
             return std::unexpected(seen.error());
         Counters counters;
         SearchWorkspace search;
-        if (auto planned = planRoute(stranger, policy, true, 0, counters, search); !planned)
+        if (auto planned = planRoute(stranger, true, 0, counters, search); !planned)
             return std::unexpected(planned.error());
         if (stranger.knowledge.exits || !stranger.navigation.next())
             return Fail(ErrorCode::InvalidState, "Нарушена локальность решения.");
         return building.point(*stranger.navigation.next());
     };
-    for (auto policy : {reactive, frontier}) {
-        const auto first = next(*old, policy), second = next(*extended, policy);
-        ASSERT_TRUE(first && second);
-        EXPECT_EQ(first->x, second->x);
-        EXPECT_EQ(first->x, 1);
-        EXPECT_EQ(first->y, second->y);
-        EXPECT_EQ(first->floor, second->floor);
-    }
+    const auto first = next(*old), second = next(*extended);
+    ASSERT_TRUE(first && second);
+    EXPECT_EQ(first->x, second->x);
+    EXPECT_EQ(first->x, 1);
+    EXPECT_EQ(first->y, second->y);
+    EXPECT_EQ(first->floor, second->floor);
 }
 
 TEST(Evacuation, UnfamiliarAgentTurnsFromDeadEndAndFindsTheExit) {
     auto b = fixture(7, 1, "EDDDDD.");
     ASSERT_TRUE(b);
-    for (auto policy : {reactive, frontier}) {
-        auto cfg = config();
-        cfg.employees = cfg.visitors = 0;
-        cfg.vision = 1;
-        cfg.limit = 200;
-        auto sim = Simulation::create(*b, cfg, policy);
-        ASSERT_TRUE(sim);
-        EXPECT_EQ(sim->agents()[0].knowledge.exits, 0);
-        while (!sim->finished()) ASSERT_TRUE(sim->step());
-        EXPECT_EQ(sim->rescued(), 1) << policy.name;
-        EXPECT_EQ(sim->agents()[0].motion.at, VertexId(0));
-    }
+    auto cfg = config();
+    cfg.employees = cfg.visitors = 0;
+    cfg.vision = 1;
+    cfg.limit = 200;
+    auto sim = Simulation::create(*b, cfg);
+    ASSERT_TRUE(sim);
+    EXPECT_EQ(sim->agents()[0].knowledge.exits, 0);
+    while (!sim->finished()) ASSERT_TRUE(sim->step());
+    EXPECT_EQ(sim->rescued(), 1);
+    EXPECT_EQ(sim->agents()[0].motion.at, VertexId(0));
 }
 
 TEST(Routing, FlightReversesOnlyWhenTheNextSegmentIsBlocked) {
@@ -883,36 +866,34 @@ TEST(Routing, FlightReversesOnlyWhenTheNextSegmentIsBlocked) {
     ASSERT_TRUE(b);
     auto cfg = config();
     cfg.vision = 2;
-    for (auto policy : {reactive, frontier}) {
-        WorldState world;
-        ASSERT_TRUE(world.initialize(*b));
-        Agent agent;
-        agent.traits.familiarity = Familiarity::Stranger;
-        const auto& well = b->wells()[0];
-        const auto behind = b->cell(well.at(-1, 1, 0)).vertex;
-        const auto ahead = b->cell(well.at(-1, 3, 0)).vertex;
-        agent.motion.at = b->cell(well.at(-1, 2, 0)).vertex;
-        agent.motion.previous = behind;
-        agent.motion.heading = 1;
-        ASSERT_TRUE(initializeKnowledge(*b, agent));
-        ASSERT_TRUE(observe(*b, world.cells, agent, 0, cfg));
-        Counters counters;
-        SearchWorkspace search;
-        ASSERT_TRUE(planRoute(agent, policy, true, 0, counters, search));
-        EXPECT_EQ(agent.navigation.next(), ahead);
-        world.cells[ahead.Index()].closed = true;
-        ASSERT_TRUE(observe(*b, world.cells, agent, 1, cfg));
-        ASSERT_TRUE(planRoute(agent, policy, true, 1, counters, search));
-        EXPECT_EQ(agent.navigation.next(), behind);
-        EXPECT_EQ(agent.navigation.reason, Reason::Stairs);
-        EXPECT_EQ(agent.navigation.replannedAt, 1);
-        // Отступление упёрлось в очередь. После открытия марша снова идём вперёд.
-        agent.motion.blockedTicks = 30;
-        world.cells[ahead.Index()].closed = false;
-        ASSERT_TRUE(observe(*b, world.cells, agent, 31, cfg));
-        ASSERT_TRUE(planRoute(agent, policy, true, 31, counters, search));
-        EXPECT_EQ(agent.navigation.next(), ahead);
-    }
+    WorldState world;
+    ASSERT_TRUE(world.initialize(*b));
+    Agent agent;
+    agent.traits.familiarity = Familiarity::Stranger;
+    const auto& well = b->wells()[0];
+    const auto behind = b->cell(well.at(-1, 1, 0)).vertex;
+    const auto ahead = b->cell(well.at(-1, 3, 0)).vertex;
+    agent.motion.at = b->cell(well.at(-1, 2, 0)).vertex;
+    agent.motion.previous = behind;
+    agent.motion.heading = 1;
+    ASSERT_TRUE(initializeKnowledge(*b, agent));
+    ASSERT_TRUE(observe(*b, world.cells, agent, 0, cfg));
+    Counters counters;
+    SearchWorkspace search;
+    ASSERT_TRUE(planRoute(agent, true, 0, counters, search));
+    EXPECT_EQ(agent.navigation.next(), ahead);
+    world.cells[ahead.Index()].closed = true;
+    ASSERT_TRUE(observe(*b, world.cells, agent, 1, cfg));
+    ASSERT_TRUE(planRoute(agent, true, 1, counters, search));
+    EXPECT_EQ(agent.navigation.next(), behind);
+    EXPECT_EQ(agent.navigation.reason, Reason::Stairs);
+    EXPECT_EQ(agent.navigation.replannedAt, 1);
+    // Отступление упёрлось в очередь. После открытия марша снова идём вперёд.
+    agent.motion.blockedTicks = 30;
+    world.cells[ahead.Index()].closed = false;
+    ASSERT_TRUE(observe(*b, world.cells, agent, 31, cfg));
+    ASSERT_TRUE(planRoute(agent, true, 31, counters, search));
+    EXPECT_EQ(agent.navigation.next(), ahead);
 }
 
 void expectOccupancyInvariants(const Simulation& s) {
@@ -980,64 +961,61 @@ Result<Building> stairFixture(bool down) {
     layout.cells[layout.index({12, 1, int(!down)})].tile = Tile::Exit;
     return materialize(layout);
 }
-TEST(Evacuation, CrossesStairsWithDifferentStrategiesAndFamiliarity) {
+TEST(Evacuation, CrossesStairsAtEveryFamiliarityLevel) {
     for (bool down : {false, true}) {
         auto fixtureResult = stairFixture(down);
         ASSERT_TRUE(fixtureResult) << fixtureResult.error().message;
         const auto& b = *fixtureResult;
         const auto& well = b.wells()[0];
         const auto low = b.cell(well.at(-1, 0, 0)).vertex, high = b.cell(well.at(1, 0, 1)).vertex;
-        for (auto policy : {reactive, frontier})
-            for (auto role : {Familiarity::Stranger, Familiarity::Visitor, Familiarity::Employee}) {
-                auto c = config(1);
-                c.employees = role == Familiarity::Employee ? 100 : 0;
-                c.visitors = role == Familiarity::Visitor ? 100 : 0;
-                c.vision = 2;
-                c.limit = 1000;
-                auto s = Simulation::create(b, c, policy);
-                ASSERT_TRUE(s);
-                auto& a = s->agents()[0];
-                if (role == Familiarity::Stranger) {
-                    ASSERT_TRUE(!a.knowledge.recall(low).known && !a.knowledge.recall(high).known);
-                    ASSERT_TRUE(a.knowledge.exits == 0);
-                }
-                int steps = 0, changes = 0;
-                while (!s->finished()) {
-                    auto old = a.motion.at;
-                    ASSERT_TRUE(s->step());
-                    ASSERT_NO_FATAL_FAILURE(expectOccupancyInvariants(*s));
-                    if (a.motion.at == old)
-                        continue;
-                    steps += b.tile(a.motion.at) == Tile::Flight;
-                    changes += b.point(old).floor != b.point(a.motion.at).floor;
-                    ASSERT_TRUE(std::abs(b.climb(b.point(old), b.point(a.motion.at))) <= 2);
-                    ASSERT_TRUE(a.knowledge.recall(a.motion.at).visited != Memory::never);
-                }
-                const auto end = b.point(a.motion.at);
-                ASSERT_TRUE(s->rescued() == 1 && changes == 1 && steps == 13)
-                    << policy.name << " role=" << int(role) << " down=" << down << " rescued=" << s->rescued()
-                    << " changes=" << changes << " steps=" << steps << " end=" << end.x << "," << end.y << "," << end.level()
-                    << " reason=" << int(a.navigation.reason);
-                ASSERT_TRUE(a.knowledge.recall(low).known && a.knowledge.recall(high).known);
-                ASSERT_TRUE(b.point(a.motion.at).level() == int(!down) && b.tile(a.motion.at) == Tile::Exit);
-            }
-        for (auto policy : {reactive, frontier}) {
-            auto c = config(5);
-            c.limit = 1500;
-            auto s = Simulation::create(b, c, policy);
+        for (auto role : {Familiarity::Stranger, Familiarity::Visitor, Familiarity::Employee}) {
+            auto c = config(1);
+            c.employees = role == Familiarity::Employee ? 100 : 0;
+            c.visitors = role == Familiarity::Visitor ? 100 : 0;
+            c.vision = 2;
+            c.limit = 1000;
+            auto s = Simulation::create(b, c);
             ASSERT_TRUE(s);
-            int peak = 0;
+            auto& a = s->agents()[0];
+            if (role == Familiarity::Stranger) {
+                ASSERT_TRUE(!a.knowledge.recall(low).known && !a.knowledge.recall(high).known);
+                ASSERT_TRUE(a.knowledge.exits == 0);
+            }
+            int steps = 0, changes = 0;
             while (!s->finished()) {
+                auto old = a.motion.at;
                 ASSERT_TRUE(s->step());
                 ASSERT_NO_FATAL_FAILURE(expectOccupancyInvariants(*s));
-                int onStairs = 0;
-                for (int i = 0; i < c.people; ++i)
-                    onStairs += b.tile(s->agents()[i].motion.at) == Tile::Flight;
-                if (onStairs > peak)
-                    peak = onStairs;
+                if (a.motion.at == old)
+                    continue;
+                steps += b.tile(a.motion.at) == Tile::Flight;
+                changes += b.point(old).floor != b.point(a.motion.at).floor;
+                ASSERT_TRUE(std::abs(b.climb(b.point(old), b.point(a.motion.at))) <= 2);
+                ASSERT_TRUE(a.knowledge.recall(a.motion.at).visited != Memory::never);
             }
-            ASSERT_TRUE(s->rescued() == c.people && peak > 1);
+            const auto end = b.point(a.motion.at);
+            ASSERT_TRUE(s->rescued() == 1 && changes == 1 && steps == 13)
+                << "role=" << int(role) << " down=" << down << " rescued=" << s->rescued()
+                << " changes=" << changes << " steps=" << steps << " end=" << end.x << "," << end.y << "," << end.level()
+                << " reason=" << int(a.navigation.reason);
+            ASSERT_TRUE(a.knowledge.recall(low).known && a.knowledge.recall(high).known);
+            ASSERT_TRUE(b.point(a.motion.at).level() == int(!down) && b.tile(a.motion.at) == Tile::Exit);
         }
+        auto crowd = config(5);
+        crowd.limit = 1500;
+        auto s = Simulation::create(b, crowd);
+        ASSERT_TRUE(s);
+        int peak = 0;
+        while (!s->finished()) {
+            ASSERT_TRUE(s->step());
+            ASSERT_NO_FATAL_FAILURE(expectOccupancyInvariants(*s));
+            int onStairs = 0;
+            for (int i = 0; i < crowd.people; ++i)
+                onStairs += b.tile(s->agents()[i].motion.at) == Tile::Flight;
+            if (onStairs > peak)
+                peak = onStairs;
+        }
+        ASSERT_TRUE(s->rescued() == crowd.people && peak > 1);
         // Оба порога одновременно запрашивают вход. Встречный агент
         // отступает, дожидается выхода первого и проходит в обратную сторону.
         WorldState state;
@@ -1078,7 +1056,7 @@ TEST(Evacuation, CrossesStairsWithDifferentStrategiesAndFamiliarity) {
                 ASSERT_TRUE(observe(b, state.cells, a, movement.clock, c));
                 if (b.tile(a.motion.at) == Tile::Flight) {
                     SearchWorkspace search;
-                    ASSERT_TRUE(planRoute(a, frontier, true, movement.clock, stats, search));
+                    ASSERT_TRUE(planRoute(a, true, movement.clock, stats, search));
                     ASSERT_TRUE(a.navigation.cursor() < a.navigation.path().vertices.GetCount());
                     ASSERT_TRUE(intents.Append({a.id, a.navigation.path().vertices[a.navigation.cursor()], 5}));
                 } else {
@@ -1104,7 +1082,7 @@ TEST(Movement, ReservesReleasesAndCancelsTransit) {
     auto fixtureResult = fixture(3, 1, ".DE");
     ASSERT_TRUE(fixtureResult) << fixtureResult.error().message;
     const auto& b = *fixtureResult;
-    auto s = Simulation::create(b, config(), frontier);
+    auto s = Simulation::create(b, config());
     ASSERT_TRUE(s);
     const auto& a = s->agents()[0];
     while (!a.moving() && s->tick() < 25) ASSERT_TRUE(s->step());
@@ -1128,7 +1106,7 @@ TEST(Movement, ReservesReleasesAndCancelsTransit) {
     auto lineResult = fixture(2, 1, ".E");
     ASSERT_TRUE(lineResult) << lineResult.error().message;
     const auto& line = *lineResult;
-    auto run = Simulation::create(line, config(), reactive);
+    auto run = Simulation::create(line, config());
     ASSERT_TRUE(run);
     ASSERT_TRUE(run->schedule({0, EventType::Ignite, VertexId(0)}));
     while (!run->finished())
@@ -1221,7 +1199,7 @@ TEST(Events, PreservesSameTickOrderAndHelicopterCapacity) {
     auto c = config(4);
     c.map = Map::Evolution;
     c.capacity = 1;
-    auto s = Simulation::create(b, c, frontier);
+    auto s = Simulation::create(b, c);
     ASSERT_TRUE(s);
     ASSERT_TRUE(s->schedule({0, EventType::CloseExit, VertexId(0)}));
     ASSERT_TRUE(s->schedule({0, EventType::OpenExit, VertexId(0)}));
@@ -1247,7 +1225,7 @@ TEST(Events, FireSpreadsInWavesAndStopsAtClosedDoor) {
     const auto& corridor = *corridorResult;
     auto fireConfig = config();
     fireConfig.alarmTick = 200;
-    auto fire = Simulation::create(corridor, fireConfig, reactive);
+    auto fire = Simulation::create(corridor, fireConfig);
     ASSERT_TRUE(fire);
     ASSERT_TRUE(fire->schedule({0, EventType::Block, VertexId(4)}));
     ASSERT_TRUE(fire->schedule({0, EventType::Ignite, VertexId(3)}));
@@ -1335,8 +1313,8 @@ TEST(Diagnostics, RecordsTraceWithoutChangingRun) {
     cfg.limit = 200;
     auto scenario = Scenario::create(building, cfg);
     ASSERT_TRUE(scenario);
-    auto plain = Simulation::create(*scenario, frontier);
-    auto observed = Simulation::create(*scenario, frontier);
+    auto plain = Simulation::create(*scenario);
+    auto observed = Simulation::create(*scenario);
     ASSERT_TRUE(plain && observed);
     ASSERT_TRUE(observed->enableTelemetry() && observed->watchAgent(0));
     ASSERT_TRUE(!observed->watchAgent(4));
@@ -1351,7 +1329,7 @@ TEST(Diagnostics, RecordsTraceWithoutChangingRun) {
     }
     ASSERT_TRUE(csvRow(*plain, 0) == csvRow(*observed, 0));
     const auto& trace = observed->agentTrace();
-    ASSERT_TRUE(trace.size > 1 && trace.search.kind == SearchKind::Dijkstra && trace.search.count > 0);
+    ASSERT_TRUE(trace.size > 1 && trace.search.tick >= 0 && trace.search.count > 0);
     ASSERT_TRUE(trace.search.target == VertexId(11) && trace.position(trace.size - 1) == VertexId(11));
     ASSERT_TRUE(observed->cellTelemetry()[11].evacuated == uint32_t(plain->rescued()));
     ASSERT_TRUE(plain->cellTelemetry().IsEmpty());
@@ -1369,8 +1347,8 @@ TEST(Scenario, ForksIndependentRunsFromSharedInputs) {
     input[1].target = VertexId(0);
     ASSERT_TRUE(!Scenario::create(b, config(), input));
 
-    auto a = Simulation::create(*source, reactive);
-    auto f = Simulation::create(*source, frontier);
+    auto a = Simulation::create(*source);
+    auto f = Simulation::create(*source);
     ASSERT_TRUE(a && f && &a->layout().graph() == &f->layout().graph());
     ASSERT_TRUE(a->schedule({0, EventType::Block, VertexId(1)}));
     ASSERT_TRUE(a->schedule({0, EventType::Ignite, VertexId(3)}));
@@ -1383,12 +1361,12 @@ TEST(Scenario, ForksIndependentRunsFromSharedInputs) {
     ASSERT_TRUE(spreadScheduled);
     ASSERT_TRUE(f->script().GetSize() == 3 && source->schedule().entries().GetSize() == 3);
 
-    auto replay = Simulation::create(*source, frontier);
+    auto replay = Simulation::create(*source);
     ASSERT_TRUE(replay && replay->tick() == 0 && !replay->state().alarm);
     ASSERT_TRUE(replay->step() && csvRow(*replay, 0) == csvRow(*f, 0));
     ASSERT_TRUE(replay->agents()[0].destination() == f->agents()[0].destination());
     auto moved = Move(*source);
-    ASSERT_TRUE(!Simulation::create(*source, frontier) && Simulation::create(moved, frontier));
+    ASSERT_TRUE(!Simulation::create(*source) && Simulation::create(moved));
 
     WorldState world;
     EventSchedule schedule;
@@ -1432,7 +1410,7 @@ TEST(Knowledge, PreservesSparsePagesAndResetsBetweenLayouts) {
 TEST(Routing, RejectsMalformedPathWithoutLosingCurrentStep) {
     NavigationState navigation;
     ASSERT_TRUE(navigation.followStep(VertexId(0), VertexId(1), EdgeId(0)));
-    const auto invalid = navigation.follow(Path{}, Reason::Frontier);
+    const auto invalid = navigation.follow(Path{}, Reason::Explore);
     ASSERT_FALSE(invalid.has_value());
     EXPECT_EQ(invalid.error().code, ErrorCode::InvalidState);
     EXPECT_EQ(navigation.next(), VertexId(1));
@@ -1451,36 +1429,29 @@ TEST(Routing, RejectsUnknownAndUnavailableSteps) {
     ASSERT_TRUE(initializeKnowledge(b, a));
     Counters stats;
     SearchWorkspace search;
-    const Strategy step{"Step", [](const Exploration&) -> Result<Plan> {
-        return LocalStep{VertexId(1), EdgeId(0)};
-    }};
-    ASSERT_TRUE(!planRoute(a, step, true, 0, stats, search)); // Ребро существует только на полной карте.
-    ASSERT_TRUE(a.navigation.path().vertices.IsEmpty() && !a.navigation.cursor());
-    ASSERT_TRUE(a.knowledge.learnCell(VertexId(1)) && a.knowledge.learn(EdgeId(0)));
+    ASSERT_TRUE(a.knowledge.inspect(VertexId(0), 15));
+    ASSERT_TRUE(planRoute(a, true, 0, stats, search));
+    EXPECT_FALSE(a.navigation.next());
+    ASSERT_TRUE(a.knowledge.learnCell(VertexId(1)));
+    ASSERT_TRUE(planRoute(a, true, 1, stats, search));
+    EXPECT_FALSE(a.navigation.next());
+    ASSERT_TRUE(a.knowledge.learn(EdgeId(0)));
     ASSERT_TRUE(a.knowledge.avoid(VertexId(1), 5));
-    ASSERT_TRUE(!planRoute(a, step, true, 4, stats, search));
-    ASSERT_TRUE(planRoute(a, step, true, 5, stats, search));
-    ASSERT_TRUE(a.navigation.path().edges.GetCount() == 1 && a.navigation.cursor() == 1);
-    a.navigation.clear();
-    const Strategy path{"Path", [](const Exploration& input) -> Result<Plan> {
-        auto p = Path::Create(2);
-        if (!p) return std::unexpected(p.error());
-        p->vertices[0] = input.at;
-        p->vertices[1] = VertexId(1);
-        p->vertices[2] = VertexId(2);
-        p->edges[0] = EdgeId(0);
-        p->edges[1] = EdgeId(1);
-        return p;
-    }};
-    ASSERT_TRUE(!planRoute(a, path, true, 6, stats, search));
-    ASSERT_TRUE(a.knowledge.learnCell(VertexId(2), true, 7) && a.knowledge.learn(EdgeId(1)));
-    ASSERT_TRUE(!planRoute(a, path, true, 7, stats, search));
-    ASSERT_TRUE(a.navigation.path().vertices.IsEmpty() && !a.navigation.cursor());
-    ASSERT_TRUE(planRoute(a, path, true, 307, stats, search));
-    ASSERT_TRUE(a.navigation.path().edges.GetCount() == 2 && stats.bfs == 0 && stats.dijkstra == 0);
+    ASSERT_TRUE(planRoute(a, true, 4, stats, search));
+    EXPECT_FALSE(a.navigation.next());
+    ASSERT_TRUE(planRoute(a, true, 35, stats, search));
+    ASSERT_EQ(a.navigation.next(), VertexId(1));
+    ASSERT_EQ(a.navigation.target(), VertexId(1));
+    ASSERT_TRUE(a.knowledge.learnCell(VertexId(2)));
+    ASSERT_TRUE(a.knowledge.inspect(VertexId(1), 15));
+    ASSERT_TRUE(a.knowledge.learn(EdgeId(1)));
+    a.navigation.invalidate(36);
+    ASSERT_TRUE(planRoute(a, true, 36, stats, search));
+    EXPECT_EQ(a.navigation.target(), VertexId(2));
+    EXPECT_EQ(a.navigation.path().edges.GetCount(), 2);
 }
 
-TEST(Experiment, ReplaysPairedRunsDeterministically) {
+TEST(Experiment, ReplaysScenarioFromBuildingDeterministically) {
     auto b = generate(Map::Bunker, 17);
     ASSERT_TRUE(b);
     auto c = config(60);
@@ -1493,45 +1464,47 @@ TEST(Experiment, ReplaysPairedRunsDeterministically) {
     c.limit = 600;
     auto shared = Scenario::create(*b, c);
     ASSERT_TRUE(shared);
-    auto a = Simulation::create(*shared, reactive), f = Simulation::create(*shared, frontier),
-         replay = Simulation::create(*b, c, frontier);
-    ASSERT_TRUE(a && f && replay);
+    auto run = Simulation::create(*shared);
+    auto replay = Simulation::create(*b, c);
+    ASSERT_TRUE(run && replay);
     auto less = c;
     less.people = 5;
-    auto small = Simulation::create(*b, less, reactive);
+    auto small = Simulation::create(*b, less);
     ASSERT_TRUE(small);
-    ASSERT_TRUE(small->script().GetSize() == a->script().GetSize());
-    for (int i = 0; i < a->script().GetSize(); ++i) {
-        auto x = a->script()[i], y = small->script()[i];
+    ASSERT_EQ(run->script().GetSize(), small->script().GetSize());
+    for (int i = 0; i < run->script().GetSize(); ++i) {
+        auto x = run->script()[i], y = small->script()[i];
         ASSERT_TRUE(x.tick == y.tick && x.type == y.type && x.target == y.target);
     }
-    for (int tick = 0; tick < c.limit; ++tick) {
-        if (tick <= c.alarmTick)
-            for (int i = 0; i < c.people; ++i) {
-                ASSERT_TRUE(a->agents()[i].motion.at == f->agents()[i].motion.at && a->agents()[i].destination() == f->agents()[i].destination());
-                const auto& left = a->agents()[i].traits;
-                for (const auto* other : {&f->agents()[i].traits, &replay->agents()[i].traits}) {
-                    ASSERT_EQ(left.speed, other->speed);
-                    ASSERT_EQ(left.angle, other->angle);
-                    ASSERT_EQ(left.radius, other->radius);
-                    ASSERT_EQ(left.recognition, other->recognition);
-                    ASSERT_EQ(left.familiarity, other->familiarity);
-                }
-            }
-        ASSERT_TRUE(a->step() && f->step() && replay->step());
-        ASSERT_NO_FATAL_FAILURE(expectOccupancyInvariants(*a));
-        ASSERT_NO_FATAL_FAILURE(expectOccupancyInvariants(*f));
-        ASSERT_TRUE(f->rescued() == replay->rescued());
-        for (int i = 0; i < c.people; ++i)
-            ASSERT_TRUE(f->agents()[i].motion.at == replay->agents()[i].motion.at && f->agents()[i].destination() == replay->agents()[i].destination());
+    for (int i = 0; i < c.people; ++i) {
+        const auto& left = run->agents()[i].traits;
+        const auto& right = replay->agents()[i].traits;
+        ASSERT_EQ(left.speed, right.speed);
+        ASSERT_EQ(left.angle, right.angle);
+        ASSERT_EQ(left.radius, right.radius);
+        ASSERT_EQ(left.recognition, right.recognition);
+        ASSERT_EQ(left.familiarity, right.familiarity);
     }
-    ASSERT_TRUE(csvRow(*f, 0) == csvRow(*replay, 0));
-    EXPECT_GT(f->counters().bfs, 0);
-    EXPECT_NE(f->counters().expanded, a->counters().expanded);
-    ASSERT_TRUE(f->counters().pushes + a->counters().pushes > 0 && f->counters().attempts >= f->counters().pushes);
-    ASSERT_TRUE(measure(*f).active + measure(*f).evacuated == c.people);
-    if (f->rescued() < c.people)
-        ASSERT_TRUE(csvRow(*f, 0).find(",0,,") != std::string::npos);
+    for (int tick = 0; tick < c.limit; ++tick) {
+        ASSERT_TRUE(run->step() && replay->step());
+        ASSERT_NO_FATAL_FAILURE(expectOccupancyInvariants(*run));
+        ASSERT_NO_FATAL_FAILURE(expectOccupancyInvariants(*replay));
+        ASSERT_EQ(run->rescued(), replay->rescued());
+        for (int i = 0; i < c.people; ++i) {
+            ASSERT_EQ(run->agents()[i].motion.at, replay->agents()[i].motion.at);
+            ASSERT_EQ(run->agents()[i].destination(), replay->agents()[i].destination());
+        }
+    }
+    EXPECT_EQ(csvRow(*run, 0), csvRow(*replay, 0));
+    const auto& counters = run->counters();
+    EXPECT_GT(counters.dijkstra, 0);
+    EXPECT_GT(counters.settled, 0);
+    EXPECT_GT(counters.pushes, 0);
+    EXPECT_GE(counters.attempts, counters.pushes);
+    const auto metrics = measure(*run);
+    EXPECT_EQ(metrics.active + metrics.evacuated, c.people);
+    if (run->rescued() < c.people)
+        EXPECT_NE(csvRow(*run, 0).find(",0,,"), std::string::npos);
 }
 
 TEST(Scenario, AdultProfilesVaryIndependentlyOfFamiliarity) {
@@ -1609,22 +1582,20 @@ TEST(Evacuation, StrangerLeavesRoomThroughObservedDoor) {
     cfg.vision = 3;
     cfg.fov = 360;
     cfg.seed = 14;
-    for (auto policy : {reactive, frontier}) {
-        auto sim = Simulation::create(*b, cfg, policy);
-        ASSERT_TRUE(sim);
-        const auto& a = sim->agents()[0];
-        ASSERT_EQ(b->cell(b->point(a.motion.at)).place, Place::Room);
-        bool choseDoor = false, inCorridor = false;
-        while (!sim->finished() && sim->tick() < 200) {
-            ASSERT_TRUE(sim->step());
-            choseDoor |= a.navigation.routeReason() == Reason::Door &&
-                         a.navigation.target() == b->cell({5, 1, 0}).vertex;
-            inCorridor |= a.knowledge.recall(a.motion.at).place == Place::Corridor;
-        }
-        EXPECT_TRUE(choseDoor);
-        EXPECT_TRUE(inCorridor);
-        EXPECT_EQ(sim->rescued(), 1);
+    auto sim = Simulation::create(*b, cfg);
+    ASSERT_TRUE(sim);
+    const auto& a = sim->agents()[0];
+    ASSERT_EQ(b->cell(b->point(a.motion.at)).place, Place::Room);
+    bool choseDoor = false, inCorridor = false;
+    while (!sim->finished() && sim->tick() < 200) {
+        ASSERT_TRUE(sim->step());
+        choseDoor |= a.navigation.routeReason() == Reason::Door &&
+                     a.navigation.target() == b->cell({5, 1, 0}).vertex;
+        inCorridor |= a.knowledge.recall(a.motion.at).place == Place::Corridor;
     }
+    EXPECT_TRUE(choseDoor);
+    EXPECT_TRUE(inCorridor);
+    EXPECT_EQ(sim->rescued(), 1);
 }
 
 TEST(Routing, StairRemainsGoalOutOfSightUntilBlocked) {
@@ -1633,31 +1604,29 @@ TEST(Routing, StairRemainsGoalOutOfSightUntilBlocked) {
     WorldState world;
     ASSERT_TRUE(world.initialize(*b));
     const auto landing = b->cell({2, 1, 0}).vertex;
-    for (auto policy : {reactive, frontier}) {
-        Agent a;
-        a.traits.familiarity = Familiarity::Stranger;
-        a.motion.at = b->cell({12, 1, 0}).vertex;
-        a.motion.heading = 2;
-        ASSERT_TRUE(initializeKnowledge(*b, a));
-        Counters stats;
-        SearchWorkspace search;
-        ASSERT_TRUE(observe(*b, world.cells, a, 0, config()));
-        ASSERT_TRUE(planRoute(a, policy, true, 0, stats, search));
-        EXPECT_EQ(a.navigation.routeReason(), Reason::Stairs);
-        ASSERT_EQ(a.navigation.target(), landing);
-        EXPECT_FALSE(a.knowledge.knows(b->cell({4, 1, 1}).vertex));
-        const auto searches = stats.bfs;
-        a.motion.gaze = 0;
-        ASSERT_TRUE(observe(*b, world.cells, a, 1, config()));
-        ASSERT_EQ(a.knowledge.observedAt(landing), 0);
-        ASSERT_TRUE(planRoute(a, policy, true, 1, stats, search));
-        EXPECT_EQ(a.navigation.target(), landing);
-        EXPECT_EQ(stats.bfs, searches);
-        ASSERT_TRUE(a.knowledge.block(landing, 2));
-        ASSERT_TRUE(planRoute(a, policy, true, 2, stats, search));
-        EXPECT_NE(a.navigation.target(), landing);
-        EXPECT_EQ(a.navigation.replannedAt, 2);
-    }
+    Agent a;
+    a.traits.familiarity = Familiarity::Stranger;
+    a.motion.at = b->cell({12, 1, 0}).vertex;
+    a.motion.heading = 2;
+    ASSERT_TRUE(initializeKnowledge(*b, a));
+    Counters stats;
+    SearchWorkspace search;
+    ASSERT_TRUE(observe(*b, world.cells, a, 0, config()));
+    ASSERT_TRUE(planRoute(a, true, 0, stats, search));
+    EXPECT_EQ(a.navigation.routeReason(), Reason::Stairs);
+    ASSERT_EQ(a.navigation.target(), landing);
+    EXPECT_FALSE(a.knowledge.knows(b->cell({4, 1, 1}).vertex));
+    const auto searches = stats.dijkstra;
+    a.motion.gaze = 0;
+    ASSERT_TRUE(observe(*b, world.cells, a, 1, config()));
+    ASSERT_EQ(a.knowledge.observedAt(landing), 0);
+    ASSERT_TRUE(planRoute(a, true, 1, stats, search));
+    EXPECT_EQ(a.navigation.target(), landing);
+    EXPECT_EQ(stats.dijkstra, searches);
+    ASSERT_TRUE(a.knowledge.block(landing, 2));
+    ASSERT_TRUE(planRoute(a, true, 2, stats, search));
+    EXPECT_NE(a.navigation.target(), landing);
+    EXPECT_EQ(a.navigation.replannedAt, 2);
 }
 
 TEST(Routing, RecognizedExitImmediatelyPreemptsExploration) {
@@ -1665,24 +1634,23 @@ TEST(Routing, RecognizedExitImmediatelyPreemptsExploration) {
     ASSERT_TRUE(b);
     WorldState world;
     ASSERT_TRUE(world.initialize(*b));
-    for (auto policy : {reactive, frontier}) {
-        Agent a;
-        a.traits.familiarity = Familiarity::Stranger;
-        ASSERT_TRUE(initializeKnowledge(*b, a));
-        auto cfg = config();
-        cfg.vision = 2;
-        Counters stats;
-        SearchWorkspace search;
-        ASSERT_TRUE(observe(*b, world.cells, a, 0, cfg));
-        ASSERT_TRUE(planRoute(a, policy, true, 0, stats, search));
-        ASSERT_TRUE(a.navigation.next());
-        EXPECT_EQ(a.navigation.routeReason(), policy.explore == reactive.explore ? Reason::LocalStep : Reason::Frontier);
-        ASSERT_TRUE(observe(*b, world.cells, a, 1, config()));
-        ASSERT_TRUE(planRoute(a, policy, true, 1, stats, search));
-        EXPECT_EQ(a.navigation.routeReason(), Reason::ExitRoute);
-        EXPECT_EQ(a.navigation.target(), VertexId(11));
-        EXPECT_EQ(stats.dijkstra, 1);
-    }
+    Agent a;
+    a.traits.familiarity = Familiarity::Stranger;
+    ASSERT_TRUE(initializeKnowledge(*b, a));
+    auto cfg = config();
+    cfg.vision = 2;
+    Counters stats;
+    SearchWorkspace search;
+    ASSERT_TRUE(observe(*b, world.cells, a, 0, cfg));
+    ASSERT_TRUE(planRoute(a, true, 0, stats, search));
+    ASSERT_TRUE(a.navigation.next());
+    EXPECT_EQ(a.navigation.routeReason(), Reason::Explore);
+    const auto initialSearches = stats.dijkstra;
+    ASSERT_TRUE(observe(*b, world.cells, a, 1, config()));
+    ASSERT_TRUE(planRoute(a, true, 1, stats, search));
+    EXPECT_EQ(a.navigation.routeReason(), Reason::ExitRoute);
+    EXPECT_EQ(a.navigation.target(), VertexId(11));
+    EXPECT_EQ(stats.dijkstra, initialSearches + 1);
 }
 
 TEST(Routing, VisibleExitAcrossUnknownGapOnlyAllowsKnownSteps) {
@@ -1701,11 +1669,11 @@ TEST(Routing, VisibleExitAcrossUnknownGapOnlyAllowsKnownSteps) {
     ASSERT_FALSE(a.knowledge.knows(VertexId(4)));
     Counters stats;
     SearchWorkspace search;
-    ASSERT_TRUE(planRoute(a, frontier, true, 0, stats, search));
+    ASSERT_TRUE(planRoute(a, true, 0, stats, search));
     EXPECT_EQ(a.navigation.routeReason(), Reason::ApproachExit);
     EXPECT_EQ(a.navigation.target(), VertexId(3));
     ASSERT_TRUE(observe(*b, world.cells, a, 1, config()));
-    ASSERT_TRUE(planRoute(a, frontier, true, 1, stats, search));
+    ASSERT_TRUE(planRoute(a, true, 1, stats, search));
     EXPECT_EQ(a.navigation.routeReason(), Reason::ExitRoute);
     EXPECT_EQ(a.navigation.target(), VertexId(5));
 }
@@ -1722,7 +1690,7 @@ TEST(Diagnostics, FinalReachabilitySeparatesClosedDoorFromShortHorizon) {
         auto scenario = Scenario::create(*b, cfg, events);
         ASSERT_TRUE(scenario);
         std::ostringstream roster;
-        auto result = runExperiment(*scenario, reactive, &roster);
+        auto result = runExperiment(*scenario, &roster);
         ASSERT_TRUE(result);
         EXPECT_EQ(result->metrics.evacuated, 0);
         EXPECT_TRUE(roster.str().ends_with(closed ? ",-1\n" : ",2\n")) << roster.str();
@@ -1738,23 +1706,21 @@ TEST(Routing, VisitorReturnsAlongRememberedSegmentWithoutKnowingExit) {
     cfg.seed = 3;
     auto scenario = Scenario::create(*b, cfg);
     ASSERT_TRUE(scenario);
-    for (auto policy : {reactive, frontier}) {
-        Agent visitor;
-        visitor.motion.at = scenario->population()[0].at;
-        visitor.traits = scenario->population()[0].traits;
-        ASSERT_TRUE(initializeKnowledge(*b, visitor));
-        ASSERT_TRUE(scenario->recallArrival(visitor));
-        const auto anchor = visitor.knowledge.returnTo;
-        ASSERT_GT(anchor.Index(), 0);
-        EXPECT_FALSE(visitor.knowledge.knows(VertexId(anchor.Index() - 1)));
-        EXPECT_EQ(visitor.knowledge.exits, 0);
-        Counters stats;
-        SearchWorkspace search;
-        ASSERT_TRUE(planRoute(visitor, policy, true, 0, stats, search));
-        EXPECT_EQ(visitor.navigation.routeReason(), Reason::Return);
-        EXPECT_EQ(visitor.navigation.target(), anchor);
-        EXPECT_GE(visitor.navigation.path().edges.GetCount(), 18);
-    }
+    Agent visitor;
+    visitor.motion.at = scenario->population()[0].at;
+    visitor.traits = scenario->population()[0].traits;
+    ASSERT_TRUE(initializeKnowledge(*b, visitor));
+    ASSERT_TRUE(scenario->recallArrival(visitor));
+    const auto anchor = visitor.knowledge.returnTo;
+    ASSERT_GT(anchor.Index(), 0);
+    EXPECT_FALSE(visitor.knowledge.knows(VertexId(anchor.Index() - 1)));
+    EXPECT_EQ(visitor.knowledge.exits, 0);
+    Counters stats;
+    SearchWorkspace search;
+    ASSERT_TRUE(planRoute(visitor, true, 0, stats, search));
+    EXPECT_EQ(visitor.navigation.routeReason(), Reason::Return);
+    EXPECT_EQ(visitor.navigation.target(), anchor);
+    EXPECT_GE(visitor.navigation.path().edges.GetCount(), 18);
 }
 
 TEST(Evacuation, StrangersQueueWithoutFollowingEachOtherInCircles) {
@@ -1764,17 +1730,15 @@ TEST(Evacuation, StrangersQueueWithoutFollowingEachOtherInCircles) {
     cfg.employees = cfg.selfish = 0;
     cfg.fov = 360;
     cfg.limit = 1000;
-    for (auto policy : {reactive, frontier}) {
-        auto sim = Simulation::create(*b, cfg, policy);
-        ASSERT_TRUE(sim);
-        while (!sim->finished()) {
-            ASSERT_TRUE(sim->step());
-            ASSERT_NO_FATAL_FAILURE(expectOccupancyInvariants(*sim));
-        }
-        EXPECT_EQ(sim->rescued(), cfg.people);
-        EXPECT_GT(sim->counters().conflicts, 0);
-        for (int i = 0; i < cfg.people; ++i) EXPECT_EQ(sim->agents()[i].metrics.cycles, 0);
+    auto sim = Simulation::create(*b, cfg);
+    ASSERT_TRUE(sim);
+    while (!sim->finished()) {
+        ASSERT_TRUE(sim->step());
+        ASSERT_NO_FATAL_FAILURE(expectOccupancyInvariants(*sim));
     }
+    EXPECT_EQ(sim->rescued(), cfg.people);
+    EXPECT_GT(sim->counters().conflicts, 0);
+    for (int i = 0; i < cfg.people; ++i) EXPECT_EQ(sim->agents()[i].metrics.cycles, 0);
 }
 
 TEST(Movement, MutualBlockYieldsWithoutDroppingOriginReservation) {
@@ -1816,7 +1780,7 @@ TEST(Evacuation, InformedStrangerWaitsForScheduledFlight) {
     cfg.map = Map::Evolution;
     cfg.employees = 0;
     cfg.fov = 360;
-    auto sim = Simulation::create(*b, cfg, frontier);
+    auto sim = Simulation::create(*b, cfg);
     ASSERT_TRUE(sim);
     const auto& a = sim->agents()[0];
     // При создании уже выполнено первое наблюдение. Видна только ближняя площадка.
@@ -1832,7 +1796,7 @@ TEST(Evacuation, InformedStrangerWaitsForScheduledFlight) {
     EXPECT_EQ(a.navigation.reason, Reason::Boarded);
 }
 
-TEST(Evacuation, FrontierFinishesRoomInspectionAndClearsReversingStairQueue) {
+TEST(Evacuation, FinishesRoomInspectionAndClearsReversingStairQueue) {
     for (auto map : {Map::Hospital, Map::Bunker}) {
         Config cfg;
         cfg.map = map;
@@ -1844,7 +1808,7 @@ TEST(Evacuation, FrontierFinishesRoomInspectionAndClearsReversingStairQueue) {
         cfg.limit = 12000;
         auto scenario = Scenario::create(cfg);
         ASSERT_TRUE(scenario);
-        auto sim = Simulation::create(*scenario, frontier);
+        auto sim = Simulation::create(*scenario);
         ASSERT_TRUE(sim);
         while (!sim->finished()) {
             ASSERT_TRUE(sim->step());
@@ -1852,5 +1816,428 @@ TEST(Evacuation, FrontierFinishesRoomInspectionAndClearsReversingStairQueue) {
         }
         EXPECT_EQ(sim->rescued(), cfg.people) << int(map);
     }
+}
+
+TEST(GraphAlgorithms, DirectedCostsSettleOnceAndRestoreAnyEarlierTarget) {
+    UndirectedGraph<int, int> graph;
+    for (int i = 0; i < 5; ++i) ASSERT_TRUE(graph.AddVertex(i));
+    for (int i = 1; i < 5; ++i) ASSERT_TRUE(graph.AddEdge(VertexId(i-1), VertexId(i), 1));
+    DijkstraWorkspace<int> search;
+    auto weight = [](VertexId from, VertexId to, EdgeId, int w) { return from.Index() < to.Index() ? w : w+2; };
+    int last{};
+    auto record = [&](VertexId, int cost, Predecessor) -> Status { last = cost; return {}; };
+    ASSERT_TRUE(search.Search(graph, VertexId(4), weight, [](VertexId v) { return v == VertexId(1); }, record));
+    EXPECT_EQ(last, 9);
+    auto route = search.Route(VertexId(3));
+    ASSERT_TRUE(route);
+    EXPECT_EQ(route->edges.GetCount(), 1);
+    EXPECT_TRUE(search.Route(VertexId(0))->vertices.IsEmpty());
+    ASSERT_TRUE(search.Search(graph, VertexId(0), weight, NeverStop{}, record));
+    EXPECT_EQ(last, 4);
+    EXPECT_EQ(search.Route(VertexId(2))->edges.GetCount(), 2);
+    EXPECT_FALSE(search.Route(VertexId(-1)));
+    for (int bad : {-1, INT_MAX}) {
+        auto result = search.Search(graph, VertexId(0), [=](VertexId, VertexId, EdgeId, int) { return bad; },
+                                    NeverStop{}, record);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().code, bad < 0 ? ErrorCode::InvalidArgument : ErrorCode::Overflow);
+    }
+    ASSERT_TRUE(search.Search(graph, VertexId(1), weight, NeverStop{}, record));
+    BfsWorkspace bfs;
+    for (int stop : {3, 10}) {
+        ASSERT_TRUE(bfs.Search(graph, VertexId(0), [=](VertexId v) { return v.Index() == stop; }));
+        EXPECT_EQ(bfs.Route(VertexId(2), graph.EdgeCount())->edges.GetCount(), 2);
+    }
+}
+
+void learnPrefix(Agent& a, const Building& b, int count) {
+    a.traits.familiarity = Familiarity::Stranger;
+    a.traits.speed = 120;
+    ASSERT_TRUE(initializeKnowledge(b, a));
+    for (int i = 0; i < count; ++i) ASSERT_TRUE(a.knowledge.learnCell(VertexId(i)));
+    ASSERT_TRUE(b.graph().ForEachEdge([&](EdgeId e, VertexId u, VertexId v) -> Status {
+        if (u.Index() < count && v.Index() < count) return a.knowledge.learn(e);
+        return {};
+    }));
+}
+
+TEST(Cognitive, EqualObservationsGiveEqualUtilityAndFullPathDespiteHiddenDifferences) {
+    auto shortMap = fixture(9, 2, "........E" "#########");
+    auto longMap = fixture(18, 2, ".......#...E......" "######.......#####");
+    ASSERT_TRUE(shortMap && longMap);
+    std::vector<std::vector<int>> records;
+    for (const auto* b : {&*shortMap, &*longMap}) {
+        Agent a;
+        a.traits.familiarity = Familiarity::Stranger;
+        ASSERT_TRUE(initializeKnowledge(*b, a));
+        WorldState world;
+        ASSERT_TRUE(world.initialize(*b));
+        if (b == &*longMap) world.cells[6].occupant = AgentId(9);
+        auto cfg = config();
+        cfg.vision = 2;
+        ASSERT_TRUE(observe(*b, world.cells, a, 0, cfg));
+        SearchWorkspace search;
+        AgentTrace trace;
+        trace.select(0);
+        search.observer = &trace;
+        Counters stats;
+        ASSERT_TRUE(planRoute(a, true, 0, stats, search));
+        ASSERT_FALSE(a.knowledge.exits);
+        ASSERT_TRUE(a.navigation.next());
+        std::vector<int> result;
+        for (int i = 0; i < trace.choiceCount; ++i) {
+            result.push_back(trace.choices[i].value.score());
+            result.push_back(trace.choices[i].key.at.Index());
+        }
+        for (int i = 0; i < a.navigation.path().vertices.GetCount(); ++i)
+            result.push_back(a.navigation.path().vertices[i].Index());
+        records.push_back(result);
+    }
+    EXPECT_EQ(records.front(), records.back());
+}
+
+TEST(Cognitive, RingAndNestedCulDeSacsReachTheSideBranch) {
+    // The only spawn is marked with a dot. The long perimeter has nested dead ends.
+    for (const char* maze : {
+        ".DDDDDDDDDDDDDDDDDDDD"
+        "D###################D"
+        "D#########EDDDDD####D"
+        "D##############D####D"
+        "DDDDDDDDDDDDDDDDDDDDD",
+        ".DDDDDDDDDDDDDDDDDDDD"
+        "###D#########D#######"
+        "###DDDDDDD###DDDDDDDE"
+        "#####D##########D####"
+        "#####DDDD#######DDDDD"}) {
+        auto b = fixture(21, 5, maze);
+        ASSERT_TRUE(b);
+        auto cfg = config();
+        cfg.employees = 0;
+        cfg.vision = 2;
+        cfg.limit = 2200;
+        auto sim = Simulation::create(*b, cfg);
+        ASSERT_TRUE(sim);
+        while (!sim->finished()) ASSERT_TRUE(sim->step());
+        EXPECT_EQ(sim->rescued(), 1);
+        EXPECT_LT(sim->agents()[0].metrics.scanTicks, 250);
+        EXPECT_LT(sim->agents()[0].navigation.steps, 240u);
+    }
+}
+
+TEST(Cognitive, LongRepeatedDirectionDiffersFromAUsefulReturnOrWaiting) {
+    Knowledge k;
+    Cognition c;
+    for (int i = 0; i < 21; ++i)
+        ASSERT_TRUE(c.arrive(k, VertexId(i), VertexId((i+1)%21), i+1, 10*i, false));
+    ASSERT_TRUE(c.arrive(k, VertexId(1), VertexId(0), 22, 234, false));
+    EXPECT_FALSE(c.loop);
+    ASSERT_TRUE(c.arrive(k, VertexId(0), VertexId(1), 23, 240, false));
+    EXPECT_TRUE(c.loop);
+    c.loop = false;
+    k.learned(250);
+    ASSERT_TRUE(c.arrive(k, VertexId(1), VertexId(2), 24, 260, false));
+    for (int tick = 261; tick < 500; ++tick)
+        ASSERT_TRUE(c.arrive(k, VertexId(1), VertexId(2), 24, tick, false));
+    EXPECT_EQ(c.loops, 1);
+    EXPECT_FALSE(c.loop);
+}
+
+TEST(Cognitive, SectorExhaustionSurvivesTimeButRelevantEvidenceReopensIt) {
+    auto b = fixture(3, 1, "..E");
+    Agent a;
+    learnPrefix(a, *b, 1);
+    SearchWorkspace search;
+    Counters stats;
+    ASSERT_TRUE(planRoute(a, true, 1, stats, search));
+    ASSERT_EQ(a.cognition.intent.kind, Goal::Scan);
+    const auto key = a.cognition.intent.key;
+    ASSERT_TRUE(planRoute(a, true, 7, stats, search));
+    EXPECT_EQ(a.cognition.outcome, Outcome::Exhausted);
+    ASSERT_TRUE(planRoute(a, true, 900, stats, search));
+    EXPECT_EQ(a.navigation.reason, Reason::Wait);
+    ASSERT_TRUE(a.knowledge.inspect(a.motion.at, 2));
+    EXPECT_TRUE(a.cognition.branches.find(key)->available(901, a.knowledge.localRevision(a.motion.at)));
+    ASSERT_TRUE(planRoute(a, true, 940, stats, search));
+    EXPECT_EQ(a.navigation.reason, Reason::Scan);
+    EXPECT_EQ(a.cognition.branches.size(), 2);
+    EXPECT_FALSE(a.cognition.branches.edit({VertexId(-1), 2}));
+}
+
+TEST(Cognitive, MoreInformativeJunctionWinsAndFarBoundarySurvivesBudget) {
+    std::string cells(401, '.');
+    cells.back() = 'E';
+    auto b = fixture(401, 1, cells.c_str());
+    ASSERT_TRUE(b);
+    for (bool far : {false, true}) {
+        Agent a;
+        learnPrefix(a, *b, 400);
+        const VertexId goal(far ? 399 : 8);
+        for (int i = 0; i < 400; ++i) {
+            if (i == goal.Index()) continue;
+            ASSERT_TRUE(a.knowledge.inspect(VertexId(i), !far && i == 1 ? 7 : 15));
+        }
+        ASSERT_TRUE(a.knowledge.recognize(goal, Place::Junction, 0));
+        Counters stats;
+        SearchWorkspace search;
+        ASSERT_TRUE(planRoute(a, true, 0, stats, search));
+        if (far) {
+            EXPECT_EQ(stats.settled, 256);
+            EXPECT_EQ(a.navigation.reason, Reason::Wait);
+            ASSERT_TRUE(planRoute(a, true, 31, stats, search));
+        }
+        EXPECT_EQ(a.navigation.target(), goal);
+        EXPECT_EQ(a.navigation.path().edges.GetCount(), goal.Index());
+    }
+}
+
+TEST(Cognitive, DisconnectedExitAllowsAnInitiallyRecedingDetourOnlyOnKnownEdges) {
+    auto b = fixture(5, 3, "...#E.###......");
+    ASSERT_TRUE(b);
+    Agent a;
+    a.motion.at = VertexId(2);
+    learnPrefix(a, *b, 3);
+    auto& k = a.knowledge;
+    ASSERT_TRUE(k.learnCell(VertexId(3)));
+    ASSERT_TRUE(k.recognizeExit(VertexId(3)));
+    ASSERT_TRUE(k.inspect(VertexId(1), 15));
+    ASSERT_TRUE(k.inspect(VertexId(2), 15));
+    Counters stats;
+    SearchWorkspace workspace;
+    ASSERT_TRUE(planRoute(a, true, 0, stats, workspace));
+    EXPECT_EQ(a.cognition.intent.kind, Goal::Approach);
+    EXPECT_EQ(a.navigation.target(), VertexId(0));
+    EXPECT_EQ(a.navigation.next(), VertexId(1));
+    ASSERT_TRUE(k.learnCell(VertexId(4)));
+    for (int i = 5; i < b->graph().VertexCount(); ++i) ASSERT_TRUE(k.learnCell(VertexId(i)));
+    ASSERT_TRUE(b->graph().ForEachEdge([&](EdgeId edge, VertexId, VertexId) { return k.learn(edge); }));
+    ASSERT_TRUE(planRoute(a, true, 1, stats, workspace));
+    EXPECT_EQ(a.navigation.target(), VertexId(3));
+    EXPECT_EQ(a.navigation.next(), VertexId(1));
+    EXPECT_EQ(a.cognition.intent.kind, Goal::Exit);
+    EXPECT_EQ(a.cognition.outcome, Outcome::Superseded);
+}
+
+TEST(Cognitive, DirectedSmokeAndQueuePenaltiesChangeWithoutTopologyChanges) {
+    auto b = fixture(5, 2, "....E.....");
+    ASSERT_TRUE(b);
+    Agent a;
+    a.traits.speed = 120;
+    ASSERT_TRUE(initializeKnowledge(*b, a));
+    SearchWorkspace workspace;
+    Counters stats;
+    auto plan = [&](int t) { return planRoute(a, true, t, stats, workspace); };
+    ASSERT_TRUE(plan(0));
+    EXPECT_EQ(a.navigation.next(), VertexId(1));
+    ASSERT_TRUE(a.knowledge.observeCell(VertexId(1), false, 1, 2, false));
+    ASSERT_TRUE(plan(1));
+    EXPECT_EQ(a.navigation.next(), VertexId(5));
+    EXPECT_EQ(a.cognition.intent.since, 0);
+    const auto memory = a.knowledge.recall(VertexId(1));
+    EXPECT_LT(perceivedPenalty(memory, 301, 0).sum(), perceivedPenalty(memory, 1, 0).sum());
+    EXPECT_GT(perceivedPenalty(memory, 301, 0).sum(), 0);
+    ASSERT_TRUE(a.knowledge.observeCell(VertexId(1), false, 25, 0, false));
+    ASSERT_TRUE(plan(25));
+    EXPECT_EQ(a.navigation.next(), VertexId(1));
+    ASSERT_TRUE(a.knowledge.observeCell(VertexId(1), false, 26, 0, true));
+    ASSERT_TRUE(plan(26));
+    EXPECT_EQ(stats.dijkstra, 3);
+    a.motion.blockedTicks = 20;
+    ASSERT_TRUE(plan(65));
+    EXPECT_EQ(a.cognition.cause, Cause::Queue);
+    ASSERT_TRUE(a.knowledge.block(VertexId(1), 66));
+    ASSERT_TRUE(plan(66));
+    EXPECT_EQ(a.navigation.next(), VertexId(5));
+    ASSERT_TRUE(a.knowledge.block(VertexId(5), 67));
+    ASSERT_TRUE(plan(67));
+    EXPECT_FALSE(a.navigation.next());
+    ASSERT_TRUE(a.knowledge.observeCell(VertexId(1), false, 68, 2, false));
+    ASSERT_TRUE(plan(68));
+    EXPECT_EQ(a.navigation.next(), VertexId(1));
+}
+
+TEST(Cognitive, IncorrectStreetPriorDoesNotExcludeEitherDirection) {
+    for (bool down : {false, true}) {
+        auto b = stairFixture(down);
+        ASSERT_TRUE(b);
+        Agent a;
+        a.motion.at = b->cell({11,1,int(down)}).vertex;
+        a.motion.heading = 2;
+        a.traits.familiarity = Familiarity::Stranger;
+        ASSERT_TRUE(initializeKnowledge(*b, a));
+        WorldState world;
+        ASSERT_TRUE(world.initialize(*b));
+        auto cfg = config();
+        cfg.fov = 360;
+        ASSERT_TRUE(observe(*b, world.cells, a, 0, cfg));
+        a.knowledge.level.read(1, false);
+        for (int i = 0; i < a.knowledge.visible.GetSize(); ++i) {
+            auto v = a.knowledge.visible[i];
+            ASSERT_TRUE(a.knowledge.inspect(v, 15));
+            if (a.knowledge.recall(v).place == Place::Door) {
+                auto branch = a.cognition.branches.edit({v, 19});
+                ASSERT_TRUE(branch);
+                (**branch).revision = a.knowledge.localRevision(v);
+                (**branch).state = BranchState::Exhausted;
+            }
+        }
+        SearchWorkspace search;
+        Counters stats;
+        ASSERT_TRUE(planRoute(a, true, 0, stats, search));
+        EXPECT_EQ(a.cognition.intent.kind, Goal::Stair);
+        EXPECT_EQ(a.knowledge.level.streetConfidence(), 20);
+        EXPECT_FALSE(a.knowledge.level.street);
+    }
+    LevelBelief belief;
+    belief.crossed(-1);
+    EXPECT_EQ(belief.relative, -1);
+    EXPECT_FALSE(belief.level);
+    belief.read(4, false);
+    belief.crossed(1);
+    EXPECT_EQ(belief.lastRead, 4);
+    EXPECT_EQ(belief.level, 5);
+    EXPECT_EQ(belief.relative, 0);
+}
+
+TEST(Cognitive, DiagnosticsDoNotAlterChoicesAndRunsRemainIndependent) {
+    auto cfg = config(14);
+    cfg.employees = 0;
+    cfg.visitors = 30;
+    cfg.hazards = true;
+    cfg.seed = 7;
+    cfg.limit = 500;
+    auto scenario = Scenario::create(cfg);
+    ASSERT_TRUE(scenario);
+    auto watched = Simulation::create(*scenario);
+    auto plain = Simulation::create(*scenario);
+    ASSERT_TRUE(watched && plain);
+    ASSERT_TRUE(watched->watchAgent(0));
+    ASSERT_TRUE(watched->enableTelemetry());
+    EXPECT_EQ(plain->agents()[0].cognition.branches.bytes(), 0);
+    while (!watched->finished()) {
+        ASSERT_TRUE(watched->step());
+        ASSERT_EQ(watched->tick(), plain->tick()+1);
+        ASSERT_TRUE(plain->step());
+        for (int i = 0; i < cfg.people; ++i) {
+            EXPECT_EQ(watched->agents()[i].motion.at, plain->agents()[i].motion.at);
+            EXPECT_EQ(watched->agents()[i].navigation.next(), plain->agents()[i].navigation.next());
+        }
+    }
+    EXPECT_EQ(csvRow(*watched, 0), csvRow(*plain, 0));
+    EXPECT_GT(watched->agentTrace().search.count, 0);
+    EXPECT_EQ(plain->agentTrace().choiceCount, 0);
+}
+
+TEST(Cognitive, InformedRetreatRechecksForwardAfterSeveralBackwardSteps) {
+    auto b = stairFixture(false);
+    ASSERT_TRUE(b);
+    const auto& well = b->wells()[0];
+    Agent a;
+    a.motion.at = b->cell(well.at(-1, 2, 0)).vertex;
+    a.motion.previous = b->cell(well.at(-1, 3, 0)).vertex;
+    a.motion.stairEntry = b->cell(well.at(-1, 0, 0)).vertex;
+    const auto behind = b->cell(well.at(-1, 1, 0)).vertex;
+    ASSERT_TRUE(initializeKnowledge(*b, a));
+    Counters stats;
+    SearchWorkspace search;
+    ASSERT_TRUE(planRoute(a, true, 1, stats, search));
+    ASSERT_EQ(a.navigation.next(), behind);
+    a.motion.blockedTicks = 35;
+    ASSERT_TRUE(planRoute(a, true, 36, stats, search));
+    EXPECT_EQ(a.navigation.next(), a.motion.previous);
+    EXPECT_EQ(a.navigation.routeReason(), Reason::ExitRoute);
+    EXPECT_EQ(a.cognition.cause, Cause::Queue);
+    EXPECT_EQ(a.knowledge.level.relative, 0);
+    ASSERT_TRUE(planRoute(a, true, 37, stats, search));
+    EXPECT_EQ(stats.dijkstra, 1);
+    EXPECT_EQ(a.navigation.next(), a.motion.previous);
+}
+
+TEST(Cognitive, ReturningToTheEntryLandingDoesNotIncrementRelativeLevel) {
+    auto b = stairFixture(false);
+    ASSERT_TRUE(b);
+    auto cfg = config();
+    WorldState world;
+    ASSERT_TRUE(world.initialize(*b));
+    DynamicArray<Agent> people;
+    ASSERT_TRUE(people.Resize(1));
+    auto& a = people[0];
+    const auto& well = b->wells()[0];
+    const auto entry = b->cell(well.at(-1, 0, 0)).vertex;
+    const auto step = b->cell(well.at(-1, 1, 0)).vertex;
+    a.motion.at = entry;
+    a.traits.speed = 120;
+    ASSERT_TRUE(initializeKnowledge(*b, a));
+    world.cells[entry.Index()].occupant = a.id;
+    Counters stats;
+    Movement movement{*b, cfg, world, people, stats, 0};
+    for (auto v : {step, entry}) {
+        DynamicArray<Intent> intents;
+        ASSERT_TRUE(intents.Append({a.id, v, 1}));
+        ASSERT_TRUE(movement.resolveIntents(intents));
+        ASSERT_TRUE(a.moving());
+        while (a.moving()) ASSERT_TRUE(movement.advanceTransit(a));
+    }
+    EXPECT_EQ(a.motion.at, entry);
+    EXPECT_EQ(a.knowledge.level.relative, 0);
+    EXPECT_EQ(a.motion.stairEntry, VertexId(-1));
+    EXPECT_EQ(world.passages[0].flow, 0);
+}
+
+TEST(Cognitive, AlternativeLandingAndReopenedOnlyPassageStayReachable) {
+    // Abstract observed landing labels. Physical traversal is exercised on stairFixture.
+    auto b = fixture(7, 1, "......E");
+    ASSERT_TRUE(b);
+    Agent a;
+    a.motion.at = VertexId(2);
+    learnPrefix(a, *b, 6);
+    auto& k = a.knowledge;
+    k.level.read(0, false);
+    for (int i = 0; i < 6; ++i) ASSERT_TRUE(k.inspect(VertexId(i), 15));
+    for (int i : {1, 5}) ASSERT_TRUE(k.recognize(VertexId(i), Place::Up, 0));
+    ASSERT_TRUE(k.block(VertexId(1), 0));
+    Counters stats;
+    SearchWorkspace search;
+    ASSERT_TRUE(planRoute(a, true, 0, stats, search));
+    ASSERT_EQ(a.navigation.target(), VertexId(5));
+    ASSERT_TRUE(k.block(VertexId(5), 1));
+    ASSERT_TRUE(k.observeCell(VertexId(1), false, 1, 0, false));
+    ASSERT_TRUE(planRoute(a, true, 1, stats, search));
+    EXPECT_EQ(a.cognition.outcome, Outcome::Blocked);
+    EXPECT_EQ(a.navigation.target(), VertexId(1));
+    EXPECT_TRUE(k.passable(VertexId(5), 302));
+    EXPECT_GT(perceivedPenalty(k.recall(VertexId(5)), 302, 0).stale, 0);
+}
+
+TEST(Cognitive, NewRecognizedExitPreemptsAValidLongerPlanImmediately) {
+    auto b = fixture(9, 1, "E.......E");
+    Agent a;
+    a.motion.at = VertexId(2);
+    learnPrefix(a, *b, 9);
+    ASSERT_TRUE(a.knowledge.recognizeExit(VertexId(8)));
+    SearchWorkspace workspace;
+    Counters stats;
+    ASSERT_TRUE(planRoute(a, true, 0, stats, workspace));
+    EXPECT_EQ(a.navigation.target(), VertexId(8));
+    ASSERT_TRUE(a.knowledge.recognizeExit(VertexId(0)));
+    ASSERT_TRUE(planRoute(a, true, 1, stats, workspace));
+    EXPECT_EQ(a.navigation.target(), VertexId(0));
+    EXPECT_EQ(a.cognition.cause, Cause::Evidence);
+    EXPECT_EQ(a.cognition.outcome, Outcome::Superseded);
+    EXPECT_EQ(a.cognition.intent.since, 1);
+}
+
+TEST(Cognitive, DisplacementIsNotAnExplorationLoop) {
+    auto b = fixture(5, 1, "....E");
+    Agent a;
+    learnPrefix(a, *b, 3);
+    SearchWorkspace workspace;
+    Counters stats;
+    ASSERT_TRUE(planRoute(a, true, 1, stats, workspace));
+    auto& c = a.cognition;
+    ASSERT_TRUE(c.arrive(a.knowledge, VertexId(0), VertexId(1), 1, 2, true));
+    EXPECT_EQ(c.outcome, Outcome::Displaced);
+    EXPECT_EQ(c.intent.kind, Goal::None);
+    EXPECT_FALSE(c.loop);
+    EXPECT_EQ(c.loops, 0);
 }
 } // namespace

@@ -1,11 +1,11 @@
 #pragma once
-#include "knowledge.hpp"
+#include "cognition.hpp"
 #include <optional>
 
 namespace evac {
 enum class Familiarity { Employee, Visitor, Stranger };
 enum class State { Idle, Sitting, Exploring, Following, Waiting, Stumble, AtPad, Evacuated };
-enum class Reason { Routine, ExitRoute, LocalStep, Frontier, Scan, Conflict, Push, Boarded, Return, Door, Stairs, Wait, Reaction, WaitForFlight, NoFrontier, Landmark, ApproachExit };
+enum class Reason { Routine, ExitRoute, LocalStep, Explore, Scan, Conflict, Push, Boarded, Return, Door, Stairs, Wait, Reaction, WaitForFlight, ScanComplete, Landmark, ApproachExit };
 struct Traits {
     Familiarity familiarity{};
     int speed{}, selfishness{}, model{}, radius{}, angle{};
@@ -30,7 +30,7 @@ class NavigationState {
 
 public:
     Reason reason{Reason::Routine};
-    int nextGoalSearch{}, nextFrontierSearch{}, replannedAt{-1};
+    int nextGoalSearch{}, replannedAt{-1};
     VertexId scanAt{-1};
     int scans{};
     VertexId recent[4]{};
@@ -77,7 +77,7 @@ public:
 struct AgentMetrics {
     int distance{}, waitTicks{}, revisits{}, evacuationTick{-1};
     int scanTicks{}, exploreTicks{}, cycles{}, firstGoal{-1}, stalls{};
-    int goalReached{-1}, failedSearches{}, conflicts{};
+    int goalReached{-1}, conflicts{};
     bool stalled{};
 };
 struct Agent {
@@ -87,6 +87,7 @@ struct Agent {
     MotionState motion;
     NavigationState navigation;
     AgentMetrics metrics;
+    Cognition cognition;
     State state{State::Idle};
 
     bool moving() const { return motion.transit.has_value(); }
@@ -97,8 +98,8 @@ struct Agent {
 };
 struct Counters {
     int peakClaims{};
-    int64_t conflicts{}, attempts{}, pushes{}, replans{}, bfs{}, dijkstra{}, claimedCells{}, claims{};
-    int64_t settled{}, expanded{};
+    int64_t conflicts{}, attempts{}, pushes{}, replans{}, dijkstra{}, claimedCells{}, claims{};
+    int64_t settled{};
     double searchMs{};
 };
 

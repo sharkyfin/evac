@@ -7,7 +7,6 @@ namespace evac {
 class Simulation {
     Building building;
     Config config;
-    Strategy strategy;
     WorldState world;
     DynamicArray<Agent> people;
     EventSchedule events;
@@ -36,20 +35,18 @@ class Simulation {
     Status prepare(const Scenario&);
     Status spawnPopulation(const Scenario&);
     Status tickOnce();
-    Simulation(const Building& b, Config c, Strategy s) : building(b), config(c), strategy(s) {}
+    Simulation(const Building& b, Config c) : building(b), config(c) {}
 
 public:
     // Прогон владеет дескриптором общей неизменяемой топологии.
-    [[nodiscard]] static Result<Simulation> create(const Scenario&, Strategy);
-    [[nodiscard]] static Result<Simulation> create(const Building&, Config, Strategy);
+    [[nodiscard]] static Result<Simulation> create(const Scenario&);
+    [[nodiscard]] static Result<Simulation> create(const Building&, Config);
     [[nodiscard]] Status step();
     [[nodiscard]] Status enableTelemetry();
     [[nodiscard]] Status watchAgent(int id);
     const auto& cellTelemetry() const { return telemetry; }
     const AgentTrace& agentTrace() const { return observedAgent; }
     int telemetrySince() const { return telemetryStart; }
-    // Для парного ввода резервируем место в обоих прогонах до фиксации события.
-    [[nodiscard]] Status prepareEvent(Event);
     [[nodiscard]] Status schedule(Event);
     bool finished() const { return clock >= config.limit || evacuated == people.GetSize(); }
     int tick() const { return clock; }
@@ -60,6 +57,5 @@ public:
     const auto& counters() const { return stats; }
     const auto& layout() const { return building; }
     const auto& settings() const { return config; }
-    Strategy policy() const { return strategy; }
 };
 } // namespace evac
