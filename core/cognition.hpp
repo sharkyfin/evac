@@ -16,12 +16,10 @@ struct Sector {
 };
 struct Branch {
     Sector key;
-    int lastProgress{}, gained{}, attempts{}, retry{}, revision{};
+    int gained{}, attempts{}, retry{}, revision{};
     uint8_t sight{};
     bool dark{};
     BranchState state{};
-    Outcome result{};
-    Cause cause{};
     bool available(int tick, int localRevision) const {
         if (revision != localRevision) return true;
         return state != BranchState::Exhausted && tick >= retry;
@@ -53,7 +51,7 @@ struct Candidate {
 struct Intention {
     Goal kind{};
     Sector key;
-    int score{}, since{}, progress{}, revision{}, remaining{}, facts{};
+    int score{}, since{}, progress{}, remaining{}, startRevision{};
 };
 
 struct Footprint {
@@ -73,7 +71,7 @@ struct Cognition {
     VertexId landing{-1};
     [[nodiscard]] Status arrive(const Knowledge&, VertexId from, VertexId at, unsigned moved,
                                 int tick, bool displaced);
-    int forkBonus(VertexId v) const;
-    [[nodiscard]] Status finish(Outcome, Cause, const Knowledge&, int tick);
+    uint8_t forkBonus(VertexId v) const;
+    [[nodiscard]] Status finish(Outcome, const Knowledge&, int tick);
 };
 } // namespace evac

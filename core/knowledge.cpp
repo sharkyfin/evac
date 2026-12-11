@@ -209,6 +209,7 @@ Status Knowledge::recognize(VertexId v, Place place, int tick) {
     (**entry).place = place;
     learned(tick);
     if (place == Place::Door) {
+        knowsDoor = true;
         news = std::max(news, Cue::Door);
     }
     if ((**entry).stairDirection()) {

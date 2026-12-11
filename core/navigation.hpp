@@ -3,6 +3,7 @@
 #include "agent.hpp"
 #include "diagnostics.hpp"
 #include "algorithms/ShortestPath.hpp"
+#include "algorithms/Traversal.hpp"
 #include <ctime>
 #include <climits>
 
@@ -12,9 +13,10 @@ class KnownGraph {
     const GridGraph& graph() const { return memory.layout->graph(); }
     const Knowledge& memory;
     int tick;
+    bool stayOnFloor;
 
 public:
-    KnownGraph(const Knowledge& k, int t = 0) : memory(k), tick(t) {}
+    KnownGraph(const Knowledge& k, int t = 0, bool local = false) : memory(k), tick(t), stayOnFloor(local) {}
     int bearing(VertexId from, VertexId to) const {
         if (!memory.knows(from) || !memory.knows(to)) return -1;
         const auto a = graph().VertexData(from), b = graph().VertexData(to);
@@ -34,11 +36,20 @@ public:
         return graph().EdgeData(e);
     }
     bool passable(VertexId v) const { return memory.passable(v, tick); }
+    bool blocked(const NavigationState& route) const {
+        if (!route.next()) return false;
+        if (!passable(*route.next())) return true;
+        if (memory.hazardsChanged)
+            for (int i = route.cursor() + 1; i < route.path().vertices.GetCount(); ++i)
+                if (!passable(route.path().vertices[i])) return true;
+        return false;
+    }
     template <class F> [[nodiscard]] Status ForEachOutgoing(VertexId v, F&& visit) const {
         if (!v.Fits(VertexCount())) return Fail(ErrorCode::OutOfRange, "Вершина с таким ID отсутствует.");
         if (!memory.knows(v)) return {};
         return graph().ForEachOutgoing(v, [&](VertexId n, EdgeId e) -> Status {
             if (!memory.knows(e) || !passable(n)) return {};
+            if (stayOnFloor && memory.recall(n).place == Place::Flight) return {};
             return visit(n, e);
         });
     }
@@ -49,10 +60,13 @@ struct Penalties {
 };
 struct PathContext {
     Penalties cost;
-    int levelDelta{}, fork{};
+    int levelDelta{};
+    uint8_t fork{};
+    bool turnsBack{};
 };
 struct SearchWorkspace {
     DynamicArray<PathContext> context;
+    BfsWorkspace bfs;
     DijkstraWorkspace<int> dijkstra;
     bool profile{};
     AgentTrace* observer{};
@@ -71,7 +85,8 @@ struct SearchWorkspace {
     }
 };
 Penalties perceivedPenalty(const Memory&, int tick, int waiting);
-[[nodiscard]] Status planEvacuation(Agent&, int tick, Counters&, SearchWorkspace&);
+[[nodiscard]] Status planCognitive(Agent&, int tick, Counters&, SearchWorkspace&);
 [[nodiscard]] Status continueFlight(Agent&, const KnownGraph&);
-[[nodiscard]] Status planRoute(Agent&, bool alarm, int tick, Counters&, SearchWorkspace&);
+[[nodiscard]] Status planRoute(Agent&, bool alarm, int tick, Counters&, SearchWorkspace&,
+                               Strategy strategy = Strategy::Cognitive);
 } // namespace evac

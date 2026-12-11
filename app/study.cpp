@@ -38,7 +38,7 @@ Result<Building> controlBuilding(Map map) {
     return materialize(layout);
 }
 
-Status fixedStudy() {
+Status fixedStudy(Strategy strategy) {
     std::cout << "variant," << csvHeader();
     for (const auto map : {Map::Hospital, Map::Bunker, Map::Evolution}) {
         auto building = controlBuilding(map);
@@ -47,6 +47,7 @@ Status fixedStudy() {
             for (const bool hazards : {false, true})
                 for (const bool mixed : {false, true}) {
                     Config cfg;
+                    cfg.strategy = strategy;
                     cfg.map = map;
                     cfg.seed = seed;
                     cfg.people = 24;
@@ -150,11 +151,12 @@ Status measureLatency(const Scenario& scenario, double preparation) {
     return {};
 }
 
-Status latencyStudy() {
+Status latencyStudy(Strategy strategy) {
     std::cout << "people,vision,ticks,scenario_ms,p50_tick_ms,p95_tick_ms,los_checks,memory_pages,search_cpu_ms\n";
     for (int count : {200, 1000, 5000})
         for (int vision : {6, viewDistance.mean}) {
             Config cfg;
+            cfg.strategy = strategy;
             cfg.people = count;
             cfg.vision = vision;
             cfg.seed = 42;
@@ -170,16 +172,21 @@ Status latencyStudy() {
     return {};
 }
 
-Status study(std::string_view mode) {
-    if (mode == "fixed") return fixedStudy();
+Status study(std::string_view mode, Strategy strategy) {
+    if (mode == "fixed") return fixedStudy(strategy);
     if (mode == "topology") return topologyStudy();
-    if (mode == "latency") return latencyStudy();
+    if (mode == "latency") return latencyStudy(strategy);
     return Fail(ErrorCode::InvalidArgument, "Укажите fixed, topology или latency.");
 }
 } // namespace
 
 int main(int argc, char** argv) {
-    auto result = study(argc == 2 ? std::string_view(argv[1]) : std::string_view{});
+    auto strategy = readStudyStrategy(argc, argv);
+    if (!strategy) {
+        std::cerr << strategy.error().message << '\n';
+        return 1;
+    }
+    auto result = study(argc == 2 ? std::string_view(argv[1]) : std::string_view{}, *strategy);
     if (result && std::cout.flush()) return 0;
     if (!result) std::cerr << result.error().message << '\n';
     return 1;

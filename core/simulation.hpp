@@ -28,6 +28,7 @@ class Simulation {
     void serviceExits();
     void serviceExit(Agent&);
     Status collectIntents();
+    Status observeBeforeStep(Agent&);
     Status collectIntent(Agent&);
     void updateRestingState(Agent&);
     void recordClaims();

@@ -35,6 +35,12 @@ Result<Event> parseEvent(std::string_view text) {
 }
 
 Status setConfigOption(Config& config, std::string_view key, std::string_view value) {
+    if (key == "--strategy") {
+        auto strategy = parseStrategy(value);
+        if (!strategy) return std::unexpected(strategy.error());
+        config.strategy = *strategy;
+        return {};
+    }
     if (key == "--map") {
         if (value == "hospital") config.map = Map::Hospital;
         else if (value == "bunker") config.map = Map::Bunker;
@@ -91,7 +97,7 @@ Status writeRun(const Scenario& scenario, const char* rosterFile) {
 }
 
 Status writeHelp() {
-    std::cout << "evac --map hospital|bunker|evolution "
+    std::cout << "evac --map hospital|bunker|evolution --strategy cognitive|frontier|reactive "
                  "--seed N --people N --ticks N --alarm N --employees % --visitors % "
                  "--selfish % --vision m --fov deg --hazards 0|1 --capacity N --speed-percent N "
                  "--agents profiles.csv --event tick:type:vertex[:scale[:intensity[:duration]]] --profile 0|1 "

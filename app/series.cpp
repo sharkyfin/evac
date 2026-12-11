@@ -24,7 +24,7 @@ Status series(std::ostream& summary, const char* factor, int level, Config confi
         cpu += run->cpuMs;
         std::cout << factor << ',' << level << ',' << run->csv;
     }
-    summary << factor << ',' << level << ',' << navigationModel << ',' << repetitions << ','
+    summary << factor << ',' << level << ',' << strategyName(config.strategy) << ',' << repetitions << ','
             << fractions / repetitions << ',' << complete << ',' << cpu / repetitions << '\n';
     if (!std::cout || !summary)
         return Fail(ErrorCode::Io, "Не удалось записать результаты.");
@@ -40,8 +40,9 @@ Status levels(std::ostream& summary, const Config& base, const char* factor,
     return {};
 }
 
-Status sweep(std::ostream& summary) {
+Status sweep(std::ostream& summary, Strategy strategy) {
     Config base;
+    base.strategy = strategy;
     base.map = Map::Bunker;
     base.people = 20;
     base.limit = 400;
@@ -77,7 +78,7 @@ Status runStress(const Building& building, Config c, unsigned selectedSeed) {
     }
     return {};
 }
-Status stress(unsigned selectedSeed) {
+Status stress(unsigned selectedSeed, Strategy strategy) {
     // Плоская сетка с несколькими выходами, чтобы измерять ядро при большой заселённости.
     Layout layout;
     layout.width = 400;
@@ -90,6 +91,7 @@ Status stress(unsigned selectedSeed) {
     auto b = materialize(layout);
     if (!b) return std::unexpected(b.error());
     Config c;
+    c.strategy = strategy;
     c.map = layout.map;
     c.people = 5000;
     c.limit = 40;
@@ -99,10 +101,11 @@ Status stress(unsigned selectedSeed) {
     return runStress(*b, c, selectedSeed);
 }
 
-Status towerStress(unsigned selectedSeed) {
+Status towerStress(unsigned selectedSeed, Strategy strategy) {
     auto building = generate(Map::Evolution, 42);
     if (!building) return std::unexpected(building.error());
     Config c;
+    c.strategy = strategy;
     c.people = 3000;
     c.limit = 240;
     c.alarmTick = 0;
@@ -141,14 +144,14 @@ Status searchBenchmark() {
     }
     return {};
 }
-Status run(std::string_view mode, unsigned selectedSeed) {
-    if (mode == "--stress") return stress(selectedSeed);
-    if (mode == "--tower-stress") return towerStress(selectedSeed);
+Status run(std::string_view mode, unsigned selectedSeed, Strategy strategy) {
+    if (mode == "--stress") return stress(selectedSeed, strategy);
+    if (mode == "--tower-stress") return towerStress(selectedSeed, strategy);
     if (mode == "--search") return searchBenchmark();
     if (mode.starts_with("--")) return Fail(ErrorCode::InvalidArgument, "Неизвестный режим измерения.");
     std::ofstream summary{std::string(mode)};
     if (!summary) return Fail(ErrorCode::Io, "Не удалось открыть файл сводки.");
-    if (auto written = sweep(summary); !written) return written;
+    if (auto written = sweep(summary, strategy); !written) return written;
     summary.close();
     if (!summary) return Fail(ErrorCode::Io, "Не удалось записать сводку.");
     return {};
@@ -156,6 +159,11 @@ Status run(std::string_view mode, unsigned selectedSeed) {
 } // namespace
 
 int main(int argc, char** argv) try {
+    auto strategy = readStudyStrategy(argc, argv);
+    if (!strategy) {
+        std::cerr << strategy.error().message << '\n';
+        return 2;
+    }
     if (argc != 2 && argc != 3) {
         std::cerr << "evac_series <summary.csv> | --stress [seed] | --tower-stress [seed] | --search\n";
         return 2;
@@ -168,7 +176,7 @@ int main(int argc, char** argv) try {
             seed.size() != 1 || seed.front() < '1' || seed.front() > '3') return 2;
         selectedSeed = seed.front() - '0';
     }
-    if (auto result = run(mode, selectedSeed); !result) {
+    if (auto result = run(mode, selectedSeed, *strategy); !result) {
         std::cerr << result.error().message << '\n';
         return 1;
     }

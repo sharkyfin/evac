@@ -75,6 +75,12 @@ main,
   font-size: 17px;
   letter-spacing: -0.4px;
 }
+#strategy {
+  color: #d6cbff;
+  border-left: 1px solid #91a6c14d;
+  border-radius: 0;
+  padding-left: 14px;
+}
 option {
   background: #252c33;
   color: white;
@@ -459,6 +465,10 @@ input[type='number'] {
   #map {
     font-size: 14px;
   }
+  #strategy {
+    padding-left: 8px;
+    font-size: 13px;
+  }
   .pill {
     font-size: 11px;
     padding: 5px;
@@ -473,6 +483,14 @@ input[type='number'] {
   .choice,
   .transport {
     max-width: calc(100vw - 20px);
+  }
+  .choice select {
+    min-width: 0;
+    text-overflow: ellipsis;
+  }
+  #strategy {
+    flex-shrink: 0;
+    max-width: 45vw;
   }
   .pill {
     display: none;

@@ -15,7 +15,8 @@ Penalties perceivedPenalty(const Memory& m, int tick, int waiting) {
 
 namespace {
 constexpr int minCommit = 16, queueReview = 36, noMotion = 100;
-constexpr int initialBudget = 256, goalBudget = 4096;
+constexpr int localBudget = 256, floorBudget = 1024, goalBudget = 4096, planBudget = 65536;
+constexpr int changeGoalCost = 25, reverseSearchCost = 50;
 constexpr int label = 16, up = 17, down = 18, doorway = 19;
 constexpr int streetPrior = 1;
 
@@ -77,7 +78,6 @@ struct Decision {
     VertexId here;
     Memory origin;
     Ranking ranking{};
-    std::optional<Candidate> nearest;
     int settled{};
     bool done{};
 
@@ -94,6 +94,7 @@ struct Decision {
         return cost < 0 || cost > INT_MAX ? -1 : int(cost);
     }
     PathContext extend(VertexId v, const Memory& m, VertexId parent, PathContext path) const {
+        if (parent == here) path.turnsBack = v == a.motion.previous;
         const auto step = penalty(v);
         path.cost.risk += step.risk;
         path.cost.queue += step.queue;
@@ -117,17 +118,16 @@ struct Decision {
         Utility value{evidence, gain, level, m.visited == Memory::never ? 16 : 0,
                       cost - path.cost.sum(), path.cost.risk, path.cost.queue, path.cost.stale,
                       std::min(5, attempts) * (kind == Goal::Stair ? 16 : 50),
-                      !same && mind.intent.kind != Goal::None ? 25 : 0};
+                      !same && mind.intent.kind != Goal::None ? changeGoalCost : 0};
+        if (path.turnsBack && exploratory(kind)) value.change += reverseSearchCost;
         if (branch && branch->gained && attempts) value.gain += std::min(20, branch->gained / attempts);
         const Candidate candidate{kind, key, value, m.observed == Memory::never ? -1 : tick - m.observed};
         ranking.offer(candidate);
-        if (!nearest && (exploratory(kind) || kind == Goal::Scan)) nearest = candidate;
-
     }
 
     void boundary(VertexId v, const Memory& m, const PathContext& path, int cost) {
-        if (m.inspected == 15 || m.place == Place::Flight) return;
-        const int mask = 15 ^ m.inspected;
+        const int mask = int(m.unseenDirections());
+        if (!mask || m.place == Place::Flight) return;
         const bool passage = m.circulation();
         const int semantic = m.place == Place::Junction ? 195 : passage ? 130 : m.place == Place::Door ? 30 : 0;
         int gain = 12 * std::popcount(unsigned(mask));
@@ -166,16 +166,24 @@ struct Decision {
         if (!k.unreadSigns.IsEmpty() && k.canApproachLandmark(v, tick))
             offer(v == here ? Goal::Scan : Goal::Sign, {v, label}, m, path, cost, 435);
         if (v != here && (origin.place == Place::Room || origin.place == Place::Unknown) && m.place == Place::Door)
-            offer(Goal::Door, {v, doorway}, m, path, cost, 255);
+            offer(Goal::Door, {v, doorway}, m, path, cost, path.turnsBack ? 0 : 255);
         if (v != here && origin.smoke >= 2 && m.smoke < origin.smoke && m.freshness(tick) == Observation::Current)
             offer(Goal::Retreat, {v}, m, path, cost, 475);
         boundary(v, m, path, cost);
     }
+
+    bool hasDestination() const { return k.exits || graph.passable(k.returnTo); }
+
     int budget() const {
-        const bool seekingStair = k.firstStair >= 0 && (!k.level.level || k.level.towardsStreet());
-        const int base = k.knowsPlan() ? 65536 : k.exits || graph.passable(k.returnTo) ? goalBudget :
-                         seekingStair ? 1024 : initialBudget;
+        int base = k.firstStair >= 0 ? floorBudget : localBudget;
+        if (hasDestination()) base = goalBudget;
+        if (k.knowsPlan()) base = planBudget;
         return int(std::min<int64_t>(INT_MAX, int64_t(base) << std::min(mind.widening, 23)));
+    }
+
+    bool needsWiderSearch() const {
+        if (done || settled < budget()) return false;
+        return hasDestination() || !ranking.count || ranking.best[0].value.score() <= 0;
     }
 };
 
@@ -208,15 +216,6 @@ Status searchCandidates(Decision& d, Counters& stats, SearchWorkspace& workspace
     });
 }
 
-bool blockedRoute(const NavigationState& route, const KnownGraph& graph, bool checkAll) {
-    if (!route.next()) return false;
-    if (!graph.passable(*route.next())) return true;
-    if (checkAll)
-        for (int i = route.cursor() + 1; i < route.path().vertices.GetCount(); ++i)
-            if (!graph.passable(route.path().vertices[i])) return true;
-    return false;
-}
-
 std::optional<Cause> reconsider(const Agent& a, const KnownGraph& graph, int tick) {
     const auto& c = a.cognition;
     const auto& k = a.knowledge;
@@ -224,10 +223,11 @@ std::optional<Cause> reconsider(const Agent& a, const KnownGraph& graph, int tic
     const auto& goal = c.intent;
     const int age = tick - c.lastSearch;
     if (k.news == Cue::Exit || (goal.kind == Goal::Approach && k.mapChanged)) return Cause::Evidence;
-    if (blockedRoute(route, graph, k.hazardsChanged)) return Cause::Obstruction;
+    if (graph.blocked(route)) return Cause::Obstruction;
     // A repeated segment on the way to a fresh target is productive backtracking.
     if (c.loop && !route.next() && goal.kind != Goal::Wait) return Cause::Loop;
     if (goal.kind == Goal::Wait && tick < route.nextGoalSearch && !k.mapChanged && !k.smokeChanged) return {};
+    if (route.reason == Reason::Push) return Cause::Push;
     if (!route.next()) return c.lastSearch < 0 ? Cause::Start : Cause::Arrival;
     if (k.smokeChanged && (age >= minCommit || k.recall(*route.next()).smoke >= 2 || k.recall(a.motion.at).smoke >= 2))
         return Cause::Risk;
@@ -238,14 +238,9 @@ std::optional<Cause> reconsider(const Agent& a, const KnownGraph& graph, int tic
     if (goal.kind == Goal::Exit || goal.kind == Goal::Return) return {};
     if (k.news == Cue::Stair && (goal.kind != Goal::Stair || age >= minCommit)) return Cause::Evidence;
     if (age >= minCommit && (k.news != Cue::None ||
-        (exploratory(goal.kind) && k.recall(goal.key.at).inspected == 15))) return Cause::Evidence;
+        (exploratory(goal.kind) && !k.recall(goal.key.at).unseenDirections()))) return Cause::Evidence;
     if (goal.kind == Goal::Sign && !k.canApproachLandmark(goal.key.at, tick)) return Cause::Evidence;
     return {};
-}
-
-void acknowledge(Knowledge& k) {
-    k.news = Cue::None;
-    k.mapChanged = k.hazardsChanged = k.smokeChanged = k.crowdChanged = k.reopened = false;
 }
 
 Status selectGoal(Agent& a, const Candidate& choice, int tick, Cause why, int length) {
@@ -253,7 +248,7 @@ Status selectGoal(Agent& a, const Candidate& choice, int tick, Cause why, int le
     auto& intent = c.intent;
     const auto& k = a.knowledge;
     if (intent.kind != choice.kind || intent.key != choice.key) {
-        if (auto s = c.finish(Outcome::Superseded, why, k, tick); !s) return s;
+        if (auto s = c.finish(Outcome::Superseded, k, tick); !s) return s;
         if (remember(choice.kind)) {
             auto branch = c.branches.edit(choice.key);
             if (!branch) return std::unexpected(branch.error());
@@ -262,7 +257,7 @@ Status selectGoal(Agent& a, const Candidate& choice, int tick, Cause why, int le
             b.state = BranchState::Partial;
             b.revision = k.localRevision(choice.key.at);
         }
-        intent = {choice.kind, choice.key, choice.value.score(), tick, tick, k.revision, length, k.revision};
+        intent = {choice.kind, choice.key, choice.value.score(), tick, tick, length, k.revision};
     }
     intent.score = choice.value.score();
     c.cause = why;
@@ -272,38 +267,34 @@ Status selectGoal(Agent& a, const Candidate& choice, int tick, Cause why, int le
     return {};
 }
 
-Status implement(Agent& a, Decision& d, Cause why, SearchWorkspace& workspace) {
+void recordDecision(const Decision& d, const Path& path, AgentTrace& trace) {
+    trace.choiceCount = d.ranking.count;
+    std::copy_n(d.ranking.best, trace.choiceCount, trace.choices);
+    trace.search.target = trace.choiceCount ? trace.choices[0].key.at : d.here;
+    if (!d.k.knowsPlan() || !trace.choiceCount) return;
+
+    // Employees skip the exploration context. Only the inspector needs a cost breakdown.
+    auto& value = trace.choices[0].value;
+    for (int i = 1; i < path.vertices.GetCount(); ++i) {
+        const auto penalty = d.penalty(path.vertices[i]);
+        value.travel -= penalty.sum();
+        value.risk += penalty.risk;
+        value.queue += penalty.queue;
+        value.stale += penalty.stale;
+    }
+}
+
+Status followDecision(Agent& a, const Decision& d, Cause why, SearchWorkspace& workspace) {
     auto& c = a.cognition;
     auto& n = a.navigation;
     const auto& r = d.ranking;
-    auto chosen = r.count ? r.best[0] : Candidate{Goal::Wait, {d.here}, {}};
-    if (d.nearest && chosen.value.score() < 0 && exploratory(chosen.kind) && d.settled >= d.budget())
-        chosen = *d.nearest;
+    const auto chosen = r.count ? r.best[0] : Candidate{Goal::Wait, {d.here}, {}};
     auto path = workspace.dijkstra.Route(chosen.key.at);
     if (!path) return std::unexpected(path.error());
-    if (auto* trace = workspace.traceFor(a.id)) {
-        trace->target = chosen.key.at;
-        auto& watched = *workspace.observer;
-        watched.choiceCount = 0;
-        if (d.k.knowsPlan()) {
-            // Employees skip the exploration context. Decompose just the restored path on request.
-            for (int i = 1; i < path->vertices.GetCount(); ++i) {
-                const auto p = d.penalty(path->vertices[i]);
-                chosen.value.travel -= p.sum();
-                chosen.value.risk += p.risk;
-                chosen.value.queue += p.queue;
-                chosen.value.stale += p.stale;
-            }
-        }
-        if (r.count) watched.choices[watched.choiceCount++] = chosen;
-        for (int i = 0; i < r.count && watched.choiceCount < 4; ++i)
-            if (r.best[i].key != chosen.key || r.best[i].kind != chosen.kind)
-                watched.choices[watched.choiceCount++] = r.best[i];
-    }
-    if (!d.done && d.settled >= d.budget() && (!r.count || d.k.exits || d.graph.passable(d.k.returnTo)))
-        c.widening = std::min(c.widening+1, 23);
+    if (workspace.traceFor(a.id)) recordDecision(d, *path, *workspace.observer);
+    if (d.needsWiderSearch()) c.widening = std::min(c.widening + 1, 23);
     if (auto s = selectGoal(a, chosen, d.tick, why, path->edges.GetCount()); !s) return s;
-    acknowledge(a.knowledge);
+    a.knowledge.acknowledge();
     n.invalidate(d.tick);
     n.reason = reasonFor(chosen.kind);
     if (chosen.kind == Goal::Wait) {
@@ -320,9 +311,27 @@ Status implement(Agent& a, Decision& d, Cause why, SearchWorkspace& workspace) {
         });
         if (!result || n.next()) return result;
         n.reason = Reason::Wait;
-        return c.finish(Outcome::Blocked, Cause::Obstruction, d.k, d.tick);
+        return c.finish(Outcome::Blocked, d.k, d.tick);
     }
     return n.follow(Move(*path), n.reason);
+}
+
+Status finishCrossing(Agent& a, int tick) {
+    auto& c = a.cognition;
+    const auto& k = a.knowledge;
+    c.enteredStair = false;
+    if (c.landing == a.motion.at) return c.finish(Outcome::Returned, k, tick);
+    if (auto s = c.finish(Outcome::Reached, k, tick); !s) return s;
+    // Both landings remain traversable, but neither is a new exploration goal.
+    for (auto v : {c.landing, a.motion.at}) {
+        auto slot = c.branches.edit({v, k.recall(v).stairDirection() > 0 ? up : down});
+        if (!slot) return std::unexpected(slot.error());
+        auto& branch = **slot;
+        if (v == a.motion.at) ++branch.attempts;
+        branch.state = BranchState::Exhausted;
+        branch.revision = k.localRevision(v);
+    }
+    return {};
 }
 
 Status updateProgress(Agent& a, int tick) {
@@ -337,29 +346,7 @@ Status updateProgress(Agent& a, int tick) {
     if (auto s = c.arrive(k, a.motion.previous, a.motion.at, n.steps, tick, n.reason == Reason::Push); !s) return s;
     if (goal.kind == Goal::Stair && k.recall(a.motion.at).place == Place::Flight &&
         a.motion.stairEntry == goal.key.at) c.enteredStair = true;
-    if (c.enteredStair && k.recall(a.motion.at).place != Place::Flight) {
-        c.enteredStair = false;
-        const bool returned = c.landing == a.motion.at;
-        if (!returned) {
-            const auto m = k.recall(a.motion.at);
-            auto back = c.branches.edit({a.motion.at, m.stairDirection() > 0 ? up : down});
-            if (!back) return std::unexpected(back.error());
-            (**back).revision = k.localRevision(a.motion.at);
-            (**back).state = BranchState::Partial;
-            ++(**back).attempts;
-        }
-        if (auto s = c.finish(returned ? Outcome::Returned : Outcome::Reached, Cause::Arrival, k, tick); !s) return s;
-        if (!returned) {
-            // Both landings are now connected. Traverse them as part of a path, not as fresh goals.
-            for (auto v : {c.landing, a.motion.at}) {
-                auto crossing = c.branches.edit({v, k.recall(v).stairDirection() > 0 ? up : down});
-                if (!crossing) return std::unexpected(crossing.error());
-                (**crossing).state = BranchState::Exhausted;
-                (**crossing).revision = k.localRevision(v);
-            }
-        }
-        return {};
-    }
+    if (c.enteredStair && k.recall(a.motion.at).place != Place::Flight) return finishCrossing(a, tick);
     if (goal.kind == Goal::None) return {};
     const int remaining = n.path().vertices.GetCount() - n.cursor();
     if (n.target() == goal.key.at && remaining < goal.remaining) {
@@ -367,16 +354,16 @@ Status updateProgress(Agent& a, int tick) {
         goal.progress = tick;
     }
     if (goal.kind == Goal::Door && goal.key.at == a.motion.at)
-        return c.finish(Outcome::Exhausted, Cause::Arrival, k, tick);
+        return c.finish(Outcome::Exhausted, k, tick);
     if (goal.kind == Goal::Scan && !n.scans)
-        return c.finish(Outcome::Exhausted, Cause::Arrival, k, tick);
+        return c.finish(Outcome::Exhausted, k, tick);
     if (goal.kind != Goal::Wait && goal.key.at == a.motion.at && goal.kind != Goal::Stair && goal.kind != Goal::Scan)
-        return c.finish(Outcome::Reached, Cause::Arrival, k, tick);
+        return c.finish(Outcome::Reached, k, tick);
     return {};
 }
 } // namespace
 
-Status planEvacuation(Agent& a, int tick, Counters& stats, SearchWorkspace& workspace) {
+Status planCognitive(Agent& a, int tick, Counters& stats, SearchWorkspace& workspace) {
     auto& k = a.knowledge;
     auto& c = a.cognition;
     auto& n = a.navigation;
@@ -391,7 +378,7 @@ Status planEvacuation(Agent& a, int tick, Counters& stats, SearchWorkspace& work
             ++stats.replans;
             c.lastSearch = tick;
             if (auto s = searchCandidates(recovery, stats, workspace); !s) return s;
-            if (recovery.done) return implement(a, recovery, Cause::Queue, workspace);
+            if (recovery.done) return followDecision(a, recovery, Cause::Queue, workspace);
         }
         if (n.next() && graph.passable(*n.next()) &&
             (n.routeReason() == Reason::ExitRoute || *n.next() != a.motion.previous || a.motion.blockedTicks < 30)) {
@@ -410,11 +397,11 @@ Status planEvacuation(Agent& a, int tick, Counters& stats, SearchWorkspace& work
     if (*cause == Cause::Loop || *cause == Cause::Timeout || *cause == Cause::Obstruction) {
         if (*cause == Cause::Loop) c.widening = std::min(c.widening + 1, 23);
         const auto outcome = *cause == Cause::Obstruction ? Outcome::Blocked : Outcome::Stale;
-        if (auto s = c.finish(outcome, *cause, k, tick); !s) return s;
+        if (auto s = c.finish(outcome, k, tick); !s) return s;
     }
     ++stats.replans;
     Decision decision(a, tick);
     if (auto s = searchCandidates(decision, stats, workspace); !s) return s;
-    return implement(a, decision, *cause, workspace);
+    return followDecision(a, decision, *cause, workspace);
 }
 } // namespace evac

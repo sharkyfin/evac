@@ -48,11 +48,11 @@ Status Cognition::arrive(const Knowledge& k, VertexId from, VertexId at, unsigne
         }
     }
     history[count++ % 64] = {from, at, k.revision, fork};
-    if (displaced) return finish(Outcome::Displaced, Cause::Push, k, tick);
+    if (displaced) return finish(Outcome::Displaced, k, tick);
     return {};
 }
 
-int Cognition::forkBonus(VertexId v) const {
+uint8_t Cognition::forkBonus(VertexId v) const {
     for (int d = 1; d <= std::min(count, 64); ++d) {
         const auto& f = history[(count - d) % 64];
         if (f.fork && f.to == v) return 65 - d;
@@ -60,21 +60,17 @@ int Cognition::forkBonus(VertexId v) const {
     return 0;
 }
 
-Status Cognition::finish(Outcome result, Cause why, const Knowledge& k, int tick) {
+Status Cognition::finish(Outcome result, const Knowledge& k, int tick) {
     if (intent.kind == Goal::None) return {};
     outcome = result;
     if (branches.find(intent.key)) {
         auto slot = branches.edit(intent.key);
         if (!slot) return std::unexpected(slot.error());
         auto& b = **slot;
-        const int gained = k.revision - intent.facts;
-        b.gained += gained;
-        if (gained > 0) b.lastProgress = tick;
+        b.gained += k.revision - intent.startRevision;
         b.revision = k.localRevision(b.key.at);
         b.sight = k.sight;
         b.dark = k.dark;
-        b.result = result;
-        b.cause = why;
         b.retry = 0;
         if (result == Outcome::Blocked || result == Outcome::Returned) {
             b.state = BranchState::Blocked;

@@ -1741,11 +1741,56 @@ TEST(Evacuation, StrangersQueueWithoutFollowingEachOtherInCircles) {
     for (int i = 0; i < cfg.people; ++i) EXPECT_EQ(sim->agents()[i].metrics.cycles, 0);
 }
 
+TEST(Movement, OnlyAClosedQueueNeedsASideStep) {
+    auto b = fixture(4, 2, "...E" "....");
+    ASSERT_TRUE(b);
+    for (bool closed : {false, true}) {
+        // The last person either has room ahead or wants the first person's cell.
+        const int queue[] = {1, 2, 6, 5, closed ? 1 : 4};
+        WorldState world;
+        ASSERT_TRUE(world.initialize(*b));
+        world.alarm = true;
+        DynamicArray<Agent> people;
+        DynamicArray<Intent> intents;
+        ASSERT_TRUE(people.Resize(4));
+        for (int i = 0; i < 4; ++i) {
+            auto& a = people[i];
+            a.id = AgentId(i);
+            a.motion.at = VertexId(queue[i]);
+            a.motion.blockedTicks = 28;
+            a.traits.speed = 100;
+            ASSERT_TRUE(initializeKnowledge(*b, a));
+            const VertexId target(queue[i + 1]);
+            ASSERT_TRUE(b->graph().ForEachOutgoing(a.motion.at, [&](VertexId v, EdgeId e) -> Status {
+                if (v == target) return a.navigation.followStep(a.motion.at, v, e);
+                return {};
+            }));
+            ASSERT_EQ(a.navigation.next(), target);
+            world.cells[queue[i]].occupant = a.id;
+            ASSERT_TRUE(intents.Append({a.id, target, uint32_t(4 - i)}));
+        }
+        Counters stats;
+        auto cfg = config(4);
+        Movement movement{*b, cfg, world, people, stats, 259};
+        ASSERT_TRUE(movement.resolveIntents(intents));
+        if (closed) {
+            EXPECT_EQ(people[0].destination(), VertexId(0));
+            EXPECT_EQ(world.cells[1].occupant, AgentId(0));
+        } else {
+            EXPECT_FALSE(people[0].moving());
+            EXPECT_EQ(people[0].navigation.next(), VertexId(2));
+            EXPECT_EQ(people[3].destination(), VertexId(4));
+            EXPECT_FALSE(world.cells[0].occupant);
+        }
+    }
+}
+
 TEST(Movement, MutualBlockYieldsWithoutDroppingOriginReservation) {
     auto b = fixture(3, 2, "..E" "...");
     ASSERT_TRUE(b);
     WorldState world;
     ASSERT_TRUE(world.initialize(*b));
+    world.alarm = true;
     DynamicArray<Agent> people;
     DynamicArray<Intent> intents;
     ASSERT_TRUE(people.Resize(2));
@@ -1756,6 +1801,7 @@ TEST(Movement, MutualBlockYieldsWithoutDroppingOriginReservation) {
         a.motion.blockedTicks = 12;
         a.traits.speed = 100;
         ASSERT_TRUE(initializeKnowledge(*b, a));
+        ASSERT_TRUE(a.navigation.followStep(a.motion.at, VertexId(1 - i), EdgeId(0)));
         world.cells[i].occupant = a.id;
         ASSERT_TRUE(intents.Append({a.id, VertexId(1 - i), uint32_t(2 - i)}));
     }
@@ -1771,6 +1817,8 @@ TEST(Movement, MutualBlockYieldsWithoutDroppingOriginReservation) {
     while (people[0].moving()) ASSERT_TRUE(movement.advanceTransit(people[0]));
     EXPECT_FALSE(world.cells[0].occupant);
     EXPECT_EQ(world.cells[3].occupant, AgentId(0));
+    EXPECT_FALSE(people[0].knowledge.passable(VertexId(0), movement.clock));
+    EXPECT_TRUE(people[0].knowledge.passable(VertexId(0), movement.clock + 15));
 }
 
 TEST(Evacuation, InformedStrangerWaitsForScheduledFlight) {
@@ -1794,6 +1842,38 @@ TEST(Evacuation, InformedStrangerWaitsForScheduledFlight) {
     while (!sim->finished()) ASSERT_TRUE(sim->step());
     EXPECT_EQ(a.metrics.evacuationTick, 200);
     EXPECT_EQ(a.navigation.reason, Reason::Boarded);
+}
+
+TEST(Evacuation, HospitalStrangersDoNotShuttleBetweenTwoCells) {
+    Config cfg;
+    cfg.map = Map::Hospital;
+    cfg.seed = 42;
+    cfg.people = 20;
+    cfg.employees = cfg.visitors = 0;
+    cfg.hazards = false;
+    cfg.limit = 6000;
+    auto scenario = Scenario::create(cfg);
+    ASSERT_TRUE(scenario);
+    auto sim = Simulation::create(*scenario);
+    ASSERT_TRUE(sim);
+    struct Track {
+        VertexId previous{-1}, current{-1};
+        bool reversed{};
+    };
+    std::vector<Track> tracks(cfg.people);
+    while (!sim->finished()) {
+        ASSERT_TRUE(sim->step());
+        if (!sim->state().alarm) continue;
+        for (int i = 0; i < cfg.people; ++i) {
+            const auto at = sim->agents()[i].motion.at;
+            auto& track = tracks[i];
+            if (at == track.current) continue;
+            const bool reversed = at == track.previous;
+            ASSERT_FALSE(track.reversed && reversed) << "agent " << i << ", tick " << sim->tick();
+            track = {track.current, at, reversed};
+        }
+    }
+    EXPECT_EQ(sim->rescued(), cfg.people);
 }
 
 TEST(Evacuation, FinishesRoomInspectionAndClearsReversingStairQueue) {
@@ -1859,6 +1939,67 @@ void learnPrefix(Agent& a, const Building& b, int count) {
         if (u.Index() < count && v.Index() < count) return a.knowledge.learn(e);
         return {};
     }));
+}
+
+TEST(Cognitive, ExplorationPrefersForwardButAnExitOrDeadEndJustifiesReturning) {
+    auto b = fixture(6, 1, "E.....");
+    ASSERT_TRUE(b);
+    for (bool deadEnd : {false, true}) {
+        Agent a;
+        a.motion.at = VertexId(2);
+        a.motion.previous = VertexId(1);
+        learnPrefix(a, *b, 6);
+        for (int i = 0; i < 6; ++i)
+            ASSERT_TRUE(a.knowledge.inspect(VertexId(i), i == 0 || i == 5 ? 7 : 15));
+        Counters stats;
+        SearchWorkspace search;
+        ASSERT_TRUE(planRoute(a, true, 0, stats, search));
+        EXPECT_EQ(a.navigation.target(), VertexId(5));
+        EXPECT_EQ(a.navigation.next(), VertexId(3));
+        if (deadEnd) {
+            ASSERT_TRUE(a.knowledge.block(VertexId(3), 1));
+        } else {
+            ASSERT_TRUE(a.knowledge.recognizeExit(VertexId(0)));
+        }
+        ASSERT_TRUE(planRoute(a, true, 1, stats, search));
+        EXPECT_EQ(a.cognition.intent.kind, deadEnd ? Goal::Explore : Goal::Exit);
+        EXPECT_EQ(a.navigation.next(), VertexId(1));
+    }
+}
+
+TEST(Cognitive, DoorJustCrossedDoesNotPullExplorerOutOfAnUninspectedRoom) {
+    auto b = fixture(4, 1, "D..E");
+    ASSERT_TRUE(b);
+    Agent a;
+    a.motion.at = VertexId(1);
+    a.motion.previous = VertexId(0);
+    learnPrefix(a, *b, 3);
+    auto& k = a.knowledge;
+    ASSERT_TRUE(k.recognize(VertexId(0), Place::Door, 0));
+    ASSERT_TRUE(k.recognize(VertexId(1), Place::Room, 0));
+    ASSERT_TRUE(k.inspect(VertexId(0), 15));
+    ASSERT_TRUE(k.inspect(VertexId(1), 15));
+    Counters stats;
+    SearchWorkspace search;
+    ASSERT_TRUE(planRoute(a, true, 1, stats, search));
+    EXPECT_EQ(a.navigation.next(), VertexId(2));
+}
+
+TEST(Cognitive, SearchLimitKeepsTheBestDistantBoundaryEvenWithNegativeUtility) {
+    auto b = fixture(301, 1, (std::string(300, '.') + "E").c_str());
+    ASSERT_TRUE(b);
+    Agent a;
+    learnPrefix(a, *b, 300);
+    for (int i = 0; i < 300; ++i)
+        ASSERT_TRUE(a.knowledge.inspect(VertexId(i), i == 65 || i == 75 ? 7 : 15));
+    ASSERT_TRUE(a.knowledge.recognize(VertexId(75), Place::Junction, 0));
+    Counters stats;
+    SearchWorkspace search;
+    ASSERT_TRUE(planRoute(a, true, 0, stats, search));
+    EXPECT_EQ(stats.settled, 256);
+    EXPECT_LT(a.cognition.intent.score, 0);
+    EXPECT_EQ(a.navigation.target(), VertexId(75));
+    EXPECT_GT(a.cognition.widening, 0);
 }
 
 TEST(Cognitive, EqualObservationsGiveEqualUtilityAndFullPathDespiteHiddenDifferences) {

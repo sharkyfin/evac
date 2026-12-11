@@ -6,13 +6,17 @@ struct CellTelemetry {
     uint32_t visits{}, conflicts{}, evacuated{};
 };
 
+enum class SearchKind { Dijkstra, BreadthFirst };
+
 struct SearchTrace {
     static constexpr int capacity = 1024;
+    SearchKind kind{};
     int tick{-1}, count{};
     VertexId target{-1};
     VertexId vertices[capacity];
 
-    void begin(int now) {
+    void begin(int now, SearchKind algorithm = SearchKind::Dijkstra) {
+        kind = algorithm;
         tick = now;
         target = VertexId(-1);
         count = 0;

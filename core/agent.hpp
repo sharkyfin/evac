@@ -31,7 +31,6 @@ class NavigationState {
 public:
     Reason reason{Reason::Routine};
     int nextGoalSearch{}, replannedAt{-1};
-    VertexId scanAt{-1};
     int scans{};
     VertexId recent[4]{};
     unsigned steps{};
@@ -99,7 +98,7 @@ struct Agent {
 struct Counters {
     int peakClaims{};
     int64_t conflicts{}, attempts{}, pushes{}, replans{}, dijkstra{}, claimedCells{}, claims{};
-    int64_t settled{};
+    int64_t settled{}, bfs{}, expanded{};
     double searchMs{};
 };
 

@@ -54,7 +54,9 @@ const fields = [
   ['capacity', 'Мест в вертолёте', 8, 1, 2147483647],
   ['speedPercent', 'Темп ходьбы, %', 100, 50, 150],
 ];
-function createFields({ vision, fov, maximumVision }) {
+function createFields({ vision, fov, maximumVision, strategies, strategy }) {
+  for (const { key, label } of strategies) $('strategy').add(new Option(label, key));
+  $('strategy').value = strategy;
   fields.push(['vision', 'Базовая дальность, м', vision, 1, maximumVision],
               ['fov', 'Базовый угол, °', fov, 45, 360]);
   for (const [id, title, value, min, max] of [...fields, ...incidentFields]) {
@@ -121,6 +123,7 @@ function readSettings() {
   return {
     ...Object.fromEntries([...fields, ...incidentFields].map(([id]) => [id, read(id)])),
     hazards: $('hazards').checked,
+    strategy: $('strategy').value,
   };
 }
 function resetSimulation(cfg) {
@@ -145,6 +148,7 @@ function resetSimulation(cfg) {
       cfg.incidentInterval,
       cfg.incidentIntensity,
       cfg.incidentScale,
+      cfg.strategy,
     ),
   );
   selected = detail = null;
@@ -331,7 +335,7 @@ function inspectAgent(id, redraw = true) {
     `Обзор ${k.sightRange} м · ${k.angle}°${k.dark ? " · темно" : ""}${k.smoke ? " · дым " + k.smoke + "/3" : ""}`,
     `Распознавание ×${(k.recognition / 100).toFixed(2)}`,
     `${place} · ${reasons[k.reason]}`,
-    decisionInfo(k),
+    k.choices ? decisionInfo(k) : '',
     k.firstStair >= 0 ? `Замечена лестница · ${(k.firstStair / 10).toFixed(1)} с` : '',
     k.firstExit >= 0 ? `Замечен выход · ${(k.firstExit / 10).toFixed(1)} с` : '',
     k.goalReached >= 0 ? `Первая цель достигнута за ${(k.goalReached / 10).toFixed(1)} с от старта` : '',
@@ -345,7 +349,7 @@ function inspectAgent(id, redraw = true) {
     goal ? `Цель на плане · (${goal[0]}, ${goal[1]})` : 'Маршрут пока не выбран',
     k.replannedAt >= 0 ? `Перепланирование на такте ${k.replannedAt}` : '',
     `Шагов: ${Math.max(0, k.route.length - 1)} · в заторе: ${k.blockedTicks} такт.`,
-    k.searchTick >= 0 ? `Дейкстра · ${k.searchCount} вершин, такт ${k.searchTick}` : 'Поиск ещё не записан',
+    k.searchTick >= 0 ? `${k.searchKind} · ${k.searchCount} вершин, такт ${k.searchTick}` : 'Поиск ещё не записан',
   ].filter(Boolean).join('<br>');
   if (redraw) redrawLayers(true);
 }
@@ -578,6 +582,14 @@ function bindPlaybackControls() {
 
 function bindSettings() {
   $('reset').onclick = () => resetSimulation(activeConfig);
+  $('strategy').onchange = () => {
+    try {
+      resetSimulation({ ...activeConfig, strategy: $('strategy').value });
+    } catch (error) {
+      $('strategy').value = activeConfig.strategy;
+      showError(error);
+    }
+  };
   $('regenerate').onclick = () => {
     const seed = (activeConfig.seed + 1) % 2147483648;
     try {

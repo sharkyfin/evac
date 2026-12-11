@@ -1,12 +1,48 @@
 #include "simulation.hpp"
 #include "perception.hpp"
 #include <algorithm>
+#include <bit>
 
 namespace evac {
 namespace {
 constexpr int flightPeriod = 300, arrivalDelay = 120, departureDelay = 200;
 constexpr int reactionTicks = 20, scanInterval = 3, idleReviewInterval = 6;
 constexpr int maxPadWait = flightPeriod + departureDelay - arrivalDelay;
+
+int walkingGaze(const Agent& agent, bool evacuating, unsigned seed, int tick) {
+    const auto& motion = agent.motion;
+    const auto& route = agent.navigation;
+    const int forward = motion.heading * 2;
+    const auto here = agent.knowledge.recall(motion.at);
+    // At 45° the next cell stays in view while the agent checks a side passage.
+    if (evacuating && here.circulation() && agent.traits.angle >= 90) {
+        const auto unseen = here.unseenDirections();
+        const bool right = unseen & (1u << ((motion.heading + 1) % 4));
+        const bool left = unseen & (1u << ((motion.heading + 3) % 4));
+        if (right || left) {
+            const bool lookRight = right && (!left || route.steps % 2);
+            return (forward + (lookRight ? 1 : 7)) % 8;
+        }
+    }
+    if (!route.glance) return motion.gaze;
+    const bool right = deterministicRoll(seed ^ 0x36851u, tick, int(agent.id)) % 2;
+    return (forward + (right ? 2 : 6)) % 8;
+}
+
+void turnToInspect(Agent& agent, int tick) {
+    auto& motion = agent.motion;
+    auto& route = agent.navigation;
+    auto& knowledge = agent.knowledge;
+    const auto unseen = knowledge.recall(motion.at).unseenDirections();
+    ++route.scans;
+    if (unseen && route.scans <= 4) {
+        motion.gaze = 2 * std::countr_zero(unseen);
+        return;
+    }
+    knowledge.reviewed(motion.at, tick);
+    route.scans = 0;
+    route.reason = Reason::ScanComplete;
+}
 }
 Result<Simulation> Simulation::create(const Building& b, Config c) {
     auto scenario = Scenario::create(b, c);
@@ -207,6 +243,19 @@ void Simulation::updateRestingState(Agent& agent) {
     }
 }
 
+Status Simulation::observeBeforeStep(Agent& agent) {
+    const auto& knowledge = agent.knowledge;
+    auto& motion = agent.motion;
+    const bool arrived = knowledge.visitedAt(motion.at) == clock;
+    auto& glance = agent.navigation.glance;
+    if (!arrived && !glance && clock - knowledge.lastObservationTick < 3) return {};
+    if ((arrived || glance) && !knowledge.knowsPlan())
+        motion.gaze = walkingGaze(agent, arrived && world.alarm, config.seed, clock);
+    glance = false;
+    const auto floor = building.point(motion.at).level();
+    return observe(building, world.cells, agent, clock, config, world.darkFloors[floor]);
+}
+
 Status Simulation::collectIntent(Agent& agent) {
     if (agent.metrics.evacuationTick >= 0 || agent.moving() || agent.state == State::AtPad) return {};
     if (clock < agent.motion.readyAt) {
@@ -214,44 +263,23 @@ Status Simulation::collectIntent(Agent& agent) {
         return {};
     }
 
-    auto& knowledge = agent.knowledge;
-    auto& motion = agent.motion;
-    if (agent.navigation.glance && agent.traits.familiarity != Familiarity::Employee) {
-        const int side = deterministicRoll(config.seed ^ 0x36851u, clock, int(agent.id)) % 2 ? 2 : 6;
-        motion.gaze = (motion.heading * 2 + side) % 8;
-    }
-    if (clock - knowledge.lastObservationTick >= 3 || knowledge.visitedAt(motion.at) == clock || agent.navigation.glance)
-        if (auto result = observe(building, world.cells, agent, clock, config,
-                                  world.darkFloors[building.point(motion.at).level()]); !result) return result;
-    agent.navigation.glance = false;
+    if (auto seen = observeBeforeStep(agent); !seen) return seen;
     search.observer = observedAgent.agent == int(agent.id) ? &observedAgent : nullptr;
-    auto planned = planRoute(agent, world.alarm, clock, stats, search);
+    auto planned = planRoute(agent, world.alarm, clock, stats, search, config.strategy);
     search.observer = nullptr;
     if (!planned) return planned;
 
+    auto& motion = agent.motion;
     const auto target = agent.navigation.next();
     if (!target) {
         auto& route = agent.navigation;
-        if (route.scanAt != motion.at) {
-            route.scanAt = motion.at;
-            route.scans = 0;
-        }
-        if (route.reason == Reason::Scan) {
-            const int count = (360 + agent.traits.angle - 1) / agent.traits.angle;
-            if (++route.scans < count) {
-                motion.gaze = (motion.heading * 2 + route.scans * 8 / count) % 8;
-            } else {
-                knowledge.reviewed(motion.at, clock);
-                route.scans = 0;
-                route.reason = Reason::ScanComplete;
-            }
-        }
+        if (route.reason == Reason::Scan) turnToInspect(agent, clock);
         motion.readyAt = clock + (route.reason == Reason::Scan ? scanInterval : idleReviewInterval);
         agent.state = State::Waiting;
         return {};
     }
 
-    if (!knowledge.passable(*target, clock))
+    if (!agent.knowledge.passable(*target, clock))
         return Fail(ErrorCode::InvalidState, "Неизвестная или недоступная цель.");
     const auto waitingPriority = uint32_t(std::min(1000, motion.blockedTicks) * 4 + agent.traits.selfishness);
     const auto tieBreak = deterministicRoll(config.seed, clock, int(agent.id)) % 256;

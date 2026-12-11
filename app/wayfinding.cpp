@@ -26,12 +26,14 @@ struct Times {
 struct Watch {
     struct Step { VertexId from, to; int discoveries; };
     std::array<Step, 64> trail{};
-    int count{}, lastNew{}, facts{}, reached{-1};
+    int count{}, afterAlarm{}, lastNew{}, facts{}, reached{-1};
     unsigned steps{};
+    const Step& previous(int distance) const { return trail[(count - distance) % trail.size()]; }
 };
 
 struct Totals {
     long long idle{}, noNews{}, queue{}, moves{}, loops{}, returns{}, activeTicks{};
+    long long reversals{}, repeatedReversals{};
 
     void observe(const Simulation& sim, const Agent& a, Watch& w) {
         const auto& k = a.knowledge;
@@ -55,14 +57,26 @@ struct Totals {
             queue += waiting;
             noNews += !waiting && n.routeReason() != Reason::ExitRoute && tick - w.lastNew >= 100;
         }
-        if (n.steps == w.steps) return;
+        if (n.steps != w.steps) recordStep(a, w, tick > sim.state().alarmAt);
+    }
+
+    void recordStep(const Agent& a, Watch& w, bool afterAlarm) {
+        const auto& n = a.navigation;
         w.steps = n.steps;
         ++moves;
-        const Watch::Step step{a.motion.previous, a.motion.at, facts};
+        const Watch::Step step{a.motion.previous, a.motion.at, w.facts};
+        // The position at alarm time is the baseline. Count completed steps, including forced moves.
+        if (afterAlarm) {
+            ++w.afterAlarm;
+            if (w.afterAlarm >= 2 && w.previous(1).from == step.to) {
+                ++reversals;
+                if (w.afterAlarm >= 3 && w.previous(2).from == step.from) ++repeatedReversals;
+            }
+        }
         if (n.routeReason() != Reason::ExitRoute && n.reason != Reason::Push && n.reason != Reason::Conflict) {
-            for (int d = 1; d <= std::min(w.count, 64); ++d) {
-                const auto& old = w.trail[(w.count - d) % 64];
-                if (old.discoveries != facts) break;
+            for (int d = 1; d <= std::min(w.count, int(w.trail.size())); ++d) {
+                const auto& old = w.previous(d);
+                if (old.discoveries != w.facts) break;
                 if (old.from == step.from && old.to == step.to) {
                     ++returns;
                     loops += d > 4;
@@ -70,7 +84,7 @@ struct Totals {
                 }
             }
         }
-        w.trail[w.count++ % 64] = step;
+        w.trail[w.count++ % w.trail.size()] = step;
     }
 };
 
@@ -99,7 +113,7 @@ Status remaining(const Simulation& sim) {
     for (int i = 0; i < sim.agents().GetSize(); ++i) {
         const auto& a = sim.agents()[i];
         if (a.metrics.evacuationTick >= 0) continue;
-        std::cerr << "remaining," << navigationModel << ',' << i << ',' << int(a.traits.familiarity) << ','
+        std::cerr << "remaining," << strategyName(sim.settings().strategy) << ',' << i << ',' << int(a.traits.familiarity) << ','
                   << a.motion.at.Index() << ',' << (*distance)[a.motion.at.Index()] << ',' << a.knowledge.firstExit
                   << ',' << int(a.navigation.reason) << ',' << a.metrics.conflicts << '\n';
     }
@@ -124,7 +138,7 @@ Status run(const Scenario& scenario, int cohort, int trace) {
             for (int i = 0; i < cfg.people; ++i) {
                 const auto& a = sim.agents()[i];
                 if (i == trace && a.navigation.steps != watches[i].steps) {
-                    std::cerr << "trace," << navigationModel << ',' << i << ',' << sim.tick()-1 << ','
+                    std::cerr << "trace," << strategyName(cfg.strategy) << ',' << i << ',' << sim.tick()-1 << ','
                               << a.motion.at.Index() << ',' << int(a.navigation.reason) << ','
                               << a.navigation.target().Index() << ',' << a.knowledge.discoveries << ','
                               << a.knowledge.firstExit;
@@ -148,7 +162,7 @@ Status run(const Scenario& scenario, int cohort, int trace) {
         }
         std::sort(times.begin(), times.end());
         std::cout << int(cfg.map) << ',' << cfg.seed << ',' << cohort << ',' << cfg.hazards << ','
-                  << cfg.people << ',' << navigationModel << ',' << horizon / 10 << ',' << sim.layout().topologyHash()
+                  << cfg.people << ',' << strategyName(cfg.strategy) << ',' << horizon / 10 << ',' << sim.layout().topologyHash()
                   << ',' << sim.rescued() << ',' << stairs.count << ',' << stairs.ticks << ',' << exits.count
                   << ',' << exits.ticks << ',' << goals.count << ',' << goals.ticks << ',' << totals.idle
                   << ',' << m.revisits << ',' << m.cycles << ',' << n.conflicts << ',' << m.memoryPages
@@ -159,17 +173,18 @@ Status run(const Scenario& scenario, int cohort, int trace) {
         if (sim.rescued() == cfg.people) std::cout << times.back();
         std::cout << ',';
         if (sim.rescued()*10 >= cfg.people*9) std::cout << times[(cfg.people*9-1)/10];
-        std::cout << ',' << m.distance << '\n';
+        std::cout << ',' << m.distance << ',' << totals.reversals << ',' << totals.repeatedReversals << '\n';
     }
     return remaining(sim);
 }
 
-Status series(int selected, int trace) {
+Status series(int selected, int trace, Strategy strategy) {
     constexpr int sizes[]{1, 20, 100, 200};
     constexpr unsigned holdout[]{101, 137, 211, 307, 419, 521};
     for (int index = selected < 0 ? 0 : selected; index < (selected < 0 ? 48 : selected+1); ++index) {
         const int slot = index % 48, cohort = slot / 4 % 4;
         Config cfg;
+        cfg.strategy = strategy;
         cfg.map = Map(slot / 16);
         cfg.seed = index < 48 ? (slot % 4 < 2 ? 7 : 42) : holdout[(slot / 4 + 3*(slot % 2) + (slot/2)%2) % 6];
         cfg.limit = 12000;
@@ -186,6 +201,11 @@ Status series(int selected, int trace) {
 } // namespace
 
 int main(int argc, char** argv) try {
+    auto strategy = readStudyStrategy(argc, argv);
+    if (!strategy) {
+        std::cerr << strategy.error().message << '\n';
+        return 1;
+    }
     if (argc > 3) return 1;
     int selected = -1, trace = -1;
     for (int i = 1; i < argc; ++i) {
@@ -197,8 +217,8 @@ int main(int argc, char** argv) try {
     std::cout << "map,seed,cohort,hazards,people,strategy,horizon_s,topology,evacuated,stair_count,stair_ticks,"
                  "exit_count,exit_ticks,goal_count,goal_ticks,idle_explore_ticks,revisits,cycles,conflicts,pages,cpu_ms,"
                  "inputs,steps,long_loops,repeated_edges,no_news_ticks,queue_ticks,scan_ticks,wait_ticks,replans,"
-                 "searches,settled,active_ticks,end_tick,complete_tick,p90_tick,distance_m\n";
-    auto status = series(selected, trace);
+                 "searches,settled,active_ticks,end_tick,complete_tick,p90_tick,distance_m,reversals,repeated_reversals\n";
+    auto status = series(selected, trace, *strategy);
     if (!status) std::cerr << status.error().message << '\n';
     return status && std::cout.flush() ? 0 : 1;
 } catch (const std::bad_alloc&) {

@@ -225,6 +225,7 @@ inline constexpr Distribution viewDistance{24, 4, 12, 36}, viewAngle{190, 10, 16
 inline constexpr Distribution walkingSpeed{134, 26, 60, 210}, recognitionPercent{100, 12, 65, 130};
 inline constexpr int maximumVision = viewDistance.maximum;
 enum class SimulationMode { Realistic };
+enum class Strategy { Cognitive, Frontier, Reactive };
 struct IncidentSettings {
     int probability{65}; // Проценты за интервал.
     int interval{240};   // Такты.
@@ -232,6 +233,7 @@ struct IncidentSettings {
 };
 struct Config {
     SimulationMode mode{SimulationMode::Realistic};
+    Strategy strategy{Strategy::Cognitive};
     IncidentSettings incidents;
     Map map{Map::Evolution};
     uint32_t seed{42};

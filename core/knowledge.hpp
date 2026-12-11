@@ -46,6 +46,7 @@ struct Memory {
     bool known : 1 = false, forbidden : 1 = false;
     Place place : 4 = Place::Unknown;
     bool exit : 1 = false, pad : 1 = false, occupied : 1 = false;
+    unsigned unseenDirections() const { return 15u ^ inspected; }
     int stairDirection() const { return place == Place::Up ? 1 : place == Place::Down ? -1 : 0; }
     bool circulation() const {
         return place == Place::Corridor || place == Place::Junction || place == Place::Hall;
@@ -124,13 +125,17 @@ public:
     VertexId returnTo{-1}, lastExit{-1};
     Cue news{Cue::None};
     int revision{}, lastFact{}, sight{}, lastExitLevel{};
-    bool dark{}, smokeChanged{}, crowdChanged{}, reopened{};
+    bool dark{}, smokeChanged{}, crowdChanged{}, reopened{}, knowsDoor{};
     void learned(int tick) { ++revision; lastFact = tick; }
     int localRevision(VertexId v) const {
         const auto m = recall(v);
         return (m.stairDirection() ? 0 : m.inspected) | (int(m.place) << 4) | (m.smoke << 8) | (m.forbidden << 10) | (m.exit << 11);
     }
     bool mapChanged{true}, hazardsChanged{};
+    void acknowledge() {
+        news = Cue::None;
+        mapChanged = hazardsChanged = smokeChanged = crowdChanged = reopened = false;
+    }
 
     [[nodiscard]] Status initialize(const Building&, bool staff);
     [[nodiscard]] Status learn(EdgeId);

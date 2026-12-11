@@ -11,7 +11,7 @@ std::string csvHeader() {
            "tick,capacity,employee_percent,visitor_percent,speed_percent,max_claims,mean_claims,model_"
            "version,actual_alarm_tick,event_script,remaining,search_cpu_ms,simulation_mode,incident_probability,incident_interval,incident_intensity,incident_scale,revisits,"
            "generation,topology,rooms,shafts,objects,scan_ticks,explore_ticks,cycles,stalls,discoveries,los_checks,memory_pages,"
-           "evacuated_employees,evacuated_visitors,evacuated_strangers\n";
+           "evacuated_employees,evacuated_visitors,evacuated_strangers,bfs,expanded\n";
 }
 std::string rosterHeader() {
     return "strategy,agent,spawn,heading,familiarity,model,speed_cm_s,selfish_percent,radius_m,fov_deg,exit_tick,"
@@ -25,7 +25,7 @@ static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
     const char* maps[] = {"Hospital", "Bunker", "Evolution"};
     std::ostringstream o;
     o << maps[int(c.map)] << ',' << c.seed << ','
-      << navigationModel << ',' << c.people << ',' << m.employees
+      << strategyName(c.strategy) << ',' << c.people << ',' << m.employees
       << ',' << m.visitors << ',' << c.people - m.employees - m.visitors << ',' << c.selfish << ','
       << c.vision << ',' << c.fov << ',' << c.hazards << ',' << g.VertexCount() << ',' << g.EdgeCount() << ','
       << .1 * c.limit << ',' << s.tick() << ',' << m.evacuated << ',' << !m.active << ',';
@@ -58,7 +58,7 @@ static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
       << ',' << b.fixtures().GetSize() << ',' << m.scanTicks << ',' << m.exploreTicks << ',' << m.cycles
       << ',' << m.stalls << ',' << m.discoveries << ',' << m.sightChecks << ',' << m.memoryPages;
     for (int count : m.evacuatedByRole) o << ',' << count;
-    o << '\n';
+    o << ',' << n.bfs << ',' << n.expanded << '\n';
     return o.str();
 }
 std::string csvRow(const Simulation& s, double ms) {
@@ -87,7 +87,7 @@ Result<RunResult> runExperiment(const Scenario& scenario, std::ostream* roster) 
             const auto& traits = start.traits;
             const auto& agent = sim->agents()[i];
             const auto& m = agent.metrics;
-            *roster << navigationModel << ',' << i << ',' << start.at.Index() << ',' << start.heading << ','
+            *roster << strategyName(sim->settings().strategy) << ',' << i << ',' << start.at.Index() << ',' << start.heading << ','
                     << int(traits.familiarity) << ',' << traits.model << ',' << traits.speed << ','
                     << traits.selfishness << ',' << traits.radius << ',' << traits.angle << ',';
             if (m.evacuationTick >= 0) *roster << m.evacuationTick;

@@ -20,6 +20,8 @@ Status validate(const Config& c) {
         return Fail(ErrorCode::InvalidArgument, "Недопустимое время или вместимость.");
     if (c.mode != SimulationMode::Realistic)
         return Fail(ErrorCode::InvalidArgument, "Неизвестный режим симуляции.");
+    if (c.strategy < Strategy::Cognitive || c.strategy > Strategy::Reactive)
+        return Fail(ErrorCode::InvalidArgument, "Неизвестный алгоритм навигации.");
     const auto& incidents = c.incidents;
     if (incidents.probability < 0 || incidents.probability > 100 || incidents.interval < 40 ||
         incidents.interval > 36000 || incidents.intensity < 1 || incidents.intensity > 3 ||

@@ -25,11 +25,13 @@ struct Movement {
 private:
     Status cancelTransit(Agent&, VertexId target);
     Status completeTransit(Agent&, VertexId target);
+    Status recordArrival(Agent&, Tile source, Tile destination);
     void startTransit(Agent&, VertexId target, bool pushed = false);
     Status validateIntent(const Intent&) const;
     Status resolveIntent(const Intent&);
     bool reserveStairEntry(VertexId from, VertexId target);
-    Result<std::optional<VertexId>> findSideStep(VertexId from) const;
+    Result<std::optional<VertexId>> findSideStep(const Agent&) const;
+    bool needsSideStep(const Agent& agent, const Agent& occupant) const;
     Status yieldOnStairs(Agent&, VertexId target);
     Status handleOccupiedCell(Agent&, VertexId target, Agent& occupant);
 };

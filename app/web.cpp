@@ -169,14 +169,26 @@ public:
         settings.set("vision", viewDistance.mean);
         settings.set("fov", viewAngle.mean);
         settings.set("maximumVision", maximumVision);
+        auto options = val::array();
+        for (const auto& strategy : strategies) {
+            auto item = val::object();
+            item.set("key", val(strategy.key));
+            item.set("label", val(strategy.id == Strategy::Reactive ? "Reactive Greedy" : strategy.name));
+            options.call<void>("push", item);
+            if (strategy.id == Config{}.strategy) settings.set("strategy", val(strategy.key));
+        }
+        settings.set("strategies", options);
         return settings;
     }
     // До успешного создания нового прогона сохраняем открытую сцену.
     val reset(int map, int people, int seed, int workers, int visitors, int selfish, int vision,
               int fov, bool hazards, int limit, int capacity, int speedPercent,
-              int probability, int interval, int intensity, int scale) {
+              int probability, int interval, int intensity, int scale, const std::string& algorithm) {
         if (seed < 0) return failure({ErrorCode::InvalidArgument, "Проверьте seed."});
+        auto strategy = parseStrategy(algorithm);
+        if (!strategy) return failure(strategy.error());
         Config config;
+        config.strategy = *strategy;
         config.map = Map(map);
         config.incidents = {probability, interval, intensity, scale};
         config.seed = uint32_t(seed);
@@ -475,6 +487,7 @@ public:
             if (trace.search.target.Fits(building->graph().VertexCount()))
                 o.set("searchTarget", point(building->point(trace.search.target)));
             o.set("searchTick", trace.search.tick);
+            o.set("searchKind", val(trace.search.kind == SearchKind::BreadthFirst ? "BFS" : "Дейкстра"));
             o.set("searchCount", trace.search.count);
         }
         o.set("history", history);
@@ -509,7 +522,7 @@ public:
         o.set("streetSource", int(belief.streetSource));
         o.set("streetConfidence", belief.streetConfidence());
         if (belief.lastRead) o.set("lastRead", *belief.lastRead);
-        writeDecision(o, sim, a);
+        if (sim.settings().strategy == Strategy::Cognitive) writeDecision(o, sim, a);
         auto read = val::array();
         for (int i = 0; i < a.knowledge.readSigns.GetSize(); ++i)
             read.set(i, a.knowledge.readSigns[i]);
