@@ -1,11 +1,11 @@
 #pragma once
 
-#include "graphs/core/Result.hpp"
+#include "libs/core/Result.hpp"
 #include <limits.h>
 #include <optional>
 
-#include "graphs/sequences/ArraySequence.hpp"
-#include "graphs/sequences/DynamicArray.hpp"
+#include "libs/sequences/ArraySequence.hpp"
+#include "libs/sequences/DynamicArray.hpp"
 
 struct Directed {
     static constexpr bool IsDirected = true;
@@ -120,4 +120,4 @@ using UndirectedGraph = Graph<TVertex, TEdge, Undirected>;
 [[nodiscard]] Result<Path> RestoreChain(const DynamicArray<Predecessor>& predecessors,
                                         int edgeCount, VertexId start, VertexId target);
 
-#include "graphs/Graph.cpp"
+#include "libs/Graph.cpp"

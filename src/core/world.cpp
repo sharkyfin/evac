@@ -1,5 +1,5 @@
 #include "core/world.hpp"
-#include "graphs/algorithms/Traversal.hpp"
+#include "libs/algorithms/Traversal.hpp"
 #include <cassert>
 #include <climits>
 #include <cmath>

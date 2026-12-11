@@ -1,9 +1,8 @@
 #pragma once
-#include "graphs/Graph.hpp"
+#include "libs/Graph.hpp"
+#include "libs/pointers/SharedPtr.hpp"
 #include <cstdint>
 #include <optional>
-
-#include <SharedPtr.hpp>
 
 enum class Map { Hospital, Bunker, Evolution };
 enum class Tile {

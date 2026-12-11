@@ -1,5 +1,5 @@
 #include "core/scenario.hpp"
-#include "graphs/GraphRandom.hpp"
+#include "libs/GraphRandom.hpp"
 #include <algorithm>
 #include <cmath>
 

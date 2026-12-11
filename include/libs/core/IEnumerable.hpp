@@ -1,7 +1,7 @@
 #pragma once
 
-#include "graphs/pointers/UniquePtr.hpp"
-#include "graphs/core/IEnumerator.hpp"
+#include "libs/pointers/UniquePtr.hpp"
+#include "libs/core/IEnumerator.hpp"
 
 template <class T>
 class IEnumerable {

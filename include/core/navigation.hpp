@@ -2,8 +2,8 @@
 
 #include "core/agent.hpp"
 #include "core/diagnostics.hpp"
-#include "graphs/algorithms/ShortestPath.hpp"
-#include "graphs/algorithms/Traversal.hpp"
+#include "libs/algorithms/ShortestPath.hpp"
+#include "libs/algorithms/Traversal.hpp"
 #include <climits>
 
 // Маршрутизатор видит лишь подтверждённые вершины и рёбра.

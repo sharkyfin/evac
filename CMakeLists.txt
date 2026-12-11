@@ -15,10 +15,10 @@ endif()
 
 # Файлы с обобщёнными шаблонами и constexpr-определениями подключаются из заголовков.
 add_library(evac_core
-  src/graphs/GraphRandom.cpp
-  src/graphs/core/Result.cpp
-  src/graphs/Path.cpp
-  src/graphs/algorithms/BfsWorkspace.cpp
+  src/libs/GraphRandom.cpp
+  src/libs/core/Result.cpp
+  src/libs/Path.cpp
+  src/libs/algorithms/BfsWorkspace.cpp
   src/core/agent.cpp
   src/core/diagnostics.cpp
   src/core/world.cpp
@@ -37,20 +37,7 @@ add_library(evac_core
 )
 target_include_directories(evac_core PUBLIC include src)
 target_compile_options(evac_core PRIVATE -Wall -Wextra -Wpedantic)
-set(EVAC_SMART_POINTERS_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/../smart-pointers/include"
-    CACHE PATH "Directory containing the lab SharedPtr.hpp")
-if(NOT EXISTS "${EVAC_SMART_POINTERS_INCLUDE}/SharedPtr.hpp")
-  include(FetchContent)
-  FetchContent_Declare(evac_smart_pointers
-    URL https://codeload.github.com/sharkyfin/smart-pointers/tar.gz/8d3cb902a91978151c5aa86bdc9c5529df7453b2
-    URL_HASH SHA256=cc72f37720c099e96af0f192949ef5dd7634d7f9a281dcbe8a29f2c6cb5c3432
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    SOURCE_SUBDIR include
-  )
-  FetchContent_MakeAvailable(evac_smart_pointers)
-  set(EVAC_SMART_POINTERS_INCLUDE "${evac_smart_pointers_SOURCE_DIR}/include")
-endif()
-target_include_directories(evac_core PUBLIC "${EVAC_SMART_POINTERS_INCLUDE}")
+
 add_library(evac_experiment src/app/experiment.cpp src/app/reachability.cpp)
 target_link_libraries(evac_experiment PUBLIC evac_core)
 target_compile_options(evac_experiment PRIVATE -Wall -Wextra -Wpedantic)

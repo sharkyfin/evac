@@ -1,4 +1,4 @@
-#include "graphs/algorithms/Traversal.hpp"
+#include "libs/algorithms/Traversal.hpp"
 
 Result<BfsTraversal> PrepareBfs(int count) {
     BfsTraversal result;

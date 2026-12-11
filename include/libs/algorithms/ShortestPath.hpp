@@ -1,8 +1,8 @@
 #pragma once
 
-#include "graphs/algorithms/Weight.hpp"
-#include "graphs/Graph.hpp"
-#include "graphs/heaps/BinaryHeap.hpp"
+#include "libs/algorithms/Weight.hpp"
+#include "libs/Graph.hpp"
+#include "libs/heaps/BinaryHeap.hpp"
 
 template <class Cost>
 struct ShortestPaths {
@@ -60,4 +60,4 @@ public:
                                        OnSettle onSettle);
 };
 
-#include "graphs/algorithms/ShortestPath.cpp"
+#include "libs/algorithms/ShortestPath.cpp"

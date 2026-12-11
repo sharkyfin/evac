@@ -1,13 +1,13 @@
 #pragma once
 
-#include "graphs/core/Result.hpp"
+#include "libs/core/Result.hpp"
 #include <limits.h>
 #include <stdint.h>
 #include <new>
 
-#include <PointerOperations.hpp>
-#include "graphs/core/Functional.hpp"
-#include "graphs/algorithms/Algorithm.hpp"
+#include "libs/pointers/PointerOperations.hpp"
+#include "libs/core/Functional.hpp"
+#include "libs/algorithms/Algorithm.hpp"
 
 template <class T>
 class DynamicArray {
@@ -72,4 +72,4 @@ public:
     void Reverse();
 };
 
-#include "graphs/sequences/DynamicArray.cpp"
+#include "libs/sequences/DynamicArray.cpp"

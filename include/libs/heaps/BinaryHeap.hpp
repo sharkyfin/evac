@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphs/sequences/ArraySequence.hpp"
+#include "libs/sequences/ArraySequence.hpp"
 
 template <class T, class Compare = Less<T>>
 class BinaryHeap : public ICollectible<T> {
@@ -39,4 +39,4 @@ public:
     Result<UniquePtr<IEnumerator<T>>> GetEnumerator() const override;
 };
 
-#include "graphs/heaps/BinaryHeap.cpp"
+#include "libs/heaps/BinaryHeap.cpp"

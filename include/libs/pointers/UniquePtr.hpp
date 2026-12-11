@@ -1,10 +1,9 @@
 #pragma once
 
-#include "graphs/core/Result.hpp"
+#include "libs/core/Result.hpp"
+#include "libs/pointers/DefaultDelete.hpp"
+#include "libs/pointers/PointerOperations.hpp"
 #include <new>
-
-#include <DefaultDelete.hpp>
-#include <PointerOperations.hpp>
 
 template <class T, class Deleter = DefaultDelete<T>>
 class UniquePtr {
@@ -90,4 +89,4 @@ bool operator==(const UniquePtr<T, Deleter>& ptr, decltype(nullptr)) noexcept;
 template <class T, class... Args>
 Result<UniquePtr<T>> MakeUnique(Args&&... args);
 
-#include "graphs/pointers/UniquePtr.cpp"
+#include "libs/pointers/UniquePtr.cpp"

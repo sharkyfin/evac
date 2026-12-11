@@ -1,7 +1,7 @@
 #pragma once
 #include "core/agent.hpp"
 #include "core/events.hpp"
-#include "graphs/algorithms/Traversal.hpp"
+#include "libs/algorithms/Traversal.hpp"
 
 struct Spawn {
     VertexId at;

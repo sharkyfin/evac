@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphs/core/Result.hpp"
+#include "libs/core/Result.hpp"
 
 template <class T>
 class IEnumerator {

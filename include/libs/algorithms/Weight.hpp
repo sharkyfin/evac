@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphs/core/Result.hpp"
+#include "libs/core/Result.hpp"
 #include <float.h>
 #include <limits.h>
 
@@ -38,4 +38,4 @@ Status ReadWeight(const Result<Edge*>& edge,
 template <class Cost>
 bool TryAddDistance(Cost distance, Cost weight, Cost& sum);
 
-#include "graphs/algorithms/Weight.cpp"
+#include "libs/algorithms/Weight.cpp"

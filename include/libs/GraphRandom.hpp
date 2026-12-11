@@ -1,6 +1,6 @@
 #pragma once
 #include <cstdint>
-#include "graphs/core/Result.hpp"
+#include "libs/core/Result.hpp"
 
 class GraphRandom {
     uint32_t state;

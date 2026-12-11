@@ -1,5 +1,5 @@
 #include "core/world.hpp"
-#include "graphs/GraphRandom.hpp"
+#include "libs/GraphRandom.hpp"
 #include <algorithm>
 #include <span>
 

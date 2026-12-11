@@ -1,8 +1,8 @@
 #include <array>
 #include "app/experiment.hpp"
 #include "core/perception.hpp"
-#include "graphs/algorithms/ShortestPath.hpp"
-#include "graphs/algorithms/Traversal.hpp"
+#include "libs/algorithms/ShortestPath.hpp"
+#include "libs/algorithms/Traversal.hpp"
 #include <gtest/gtest.h>
 #include <climits>
 #include <cmath>

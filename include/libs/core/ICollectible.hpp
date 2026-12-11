@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphs/core/IEnumerable.hpp"
+#include "libs/core/IEnumerable.hpp"
 
 template <class T>
 class ICollectible : public IEnumerable<T> {
@@ -11,4 +11,4 @@ public:
     bool IsEmpty() const;
 };
 
-#include "graphs/core/ICollectible.cpp"
+#include "libs/core/ICollectible.cpp"

@@ -1,4 +1,4 @@
-#include "graphs/Graph.hpp"
+#include "libs/Graph.hpp"
 
 Result<Path> Path::Create(int edgeCount) {
     if (edgeCount < 0) return Fail(ErrorCode::InvalidArgument, "Размер должен быть неотрицательным.");

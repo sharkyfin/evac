@@ -1,4 +1,4 @@
-#include "graphs/GraphRandom.hpp"
+#include "libs/GraphRandom.hpp"
 
 GraphRandom::GraphRandom(uint32_t seed) : state(seed) {}
 

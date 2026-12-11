@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphs/core/ICollectible.hpp"
+#include "libs/core/ICollectible.hpp"
 
 template <class T>
 class Sequence : public ICollectible<T> {
@@ -12,4 +12,4 @@ public:
     Result<const T*> GetLast() const;
 };
 
-#include "graphs/sequences/Sequence.cpp"
+#include "libs/sequences/Sequence.cpp"

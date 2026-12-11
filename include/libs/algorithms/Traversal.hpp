@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphs/Graph.hpp"
+#include "libs/Graph.hpp"
 
 struct BfsTraversal {
     ArraySequence<VertexId> order;
@@ -35,4 +35,4 @@ public:
     [[nodiscard]] Result<Path> Route(VertexId target, int edges) const;
 };
 
-#include "graphs/algorithms/Traversal.cpp"
+#include "libs/algorithms/Traversal.cpp"

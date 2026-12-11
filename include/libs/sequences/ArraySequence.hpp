@@ -1,7 +1,7 @@
 #pragma once
 
-#include "graphs/sequences/Sequence.hpp"
-#include "graphs/sequences/DynamicArray.hpp"
+#include "libs/sequences/Sequence.hpp"
+#include "libs/sequences/DynamicArray.hpp"
 
 template <class T>
 class ArraySequence : public Sequence<T> {
@@ -51,4 +51,4 @@ public:
     Result<UniquePtr<IEnumerator<T>>> GetEnumerator() const override;
 };
 
-#include "graphs/sequences/ArraySequence.cpp"
+#include "libs/sequences/ArraySequence.cpp"
