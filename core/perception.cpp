@@ -91,10 +91,15 @@ Status initializeKnowledge(const Building& b, Agent& a) {
     return knowledge.visit(a.motion.at, 0);
 }
 namespace {
-bool withinMetres(Point from, Point to, int metres) {
-    const int x = from.x - to.x, y = from.y - to.y;
-    return (x * x + y * y) * horizontalLength * horizontalLength <= metres * metres * 100;
-}
+// Радиус обнаружения ограничивает кандидатов до распознавания назначения.
+struct Recognition {
+    int squaredDistance;
+    int factor;
+    bool within(int nominalMetres) const {
+        const int range = nominalMetres * factor;
+        return squaredDistance * 100 <= range * range;
+    }
+};
 
 bool noticesSign(const Landmark& sign, Point eye, const Condition& condition, bool dark, bool generated) {
     if (dark || condition.smoke >= 2 || condition.exitBoardOff) return false;
@@ -107,51 +112,46 @@ bool noticesSign(const Landmark& sign, Point eye, const Condition& condition, bo
 }
 
 Status readLocalFeatures(const Building& b, Agent& agent, Point eye, Point at,
-                         const Cell& tile, const Condition& condition, bool dark, const Config& cfg, int tick) {
-    auto& knowledge = agent.knowledge;
-    if (tile.tile == Tile::Stair && withinMetres(eye, at, 5))
-        if (auto s = knowledge.seeStair(tile.vertex, at.floor == b.lowerFloor(tile.passage), tick); !s) return s;
-    const auto* sign = b.landmark(at);
-    bool exit = false;
-    if (sign && (cfg.landmarks || sign->kind == LandmarkKind::Exit) &&
-        noticesSign(*sign, eye, condition, dark, b.generation() != 0)) {
-        exit = sign->kind == LandmarkKind::Exit;
-        if (withinMetres(eye, at, exit ? 7 : 4)) {
-            if (auto s = knowledge.readLandmark(tile.landmark, *sign); !s) return s;
-        } else {
-            if (auto s = knowledge.noticeLandmark(tile.landmark, tile.vertex); !s) return s;
-            exit = false;
+                         const Cell& cell, const Condition& condition, bool dark, int tick) {
+    auto& memory = agent.knowledge;
+    const int dx = at.x - eye.x, dy = at.y - eye.y;
+    const Recognition sight{(dx * dx + dy * dy) * horizontalLength * horizontalLength,
+                            agent.traits.recognition / (1 + condition.smoke + int(dark))};
+    const auto vertex = cell.vertex;
+    if ((condition.obstacle || condition.smoke >= 3) && vertex != agent.motion.at) return {};
+    if (cell.tile == Tile::Floor && cell.place != Place::Unknown) {
+        if (auto seen = memory.recognize(vertex, cell.place, tick); !seen) return seen;
+    } else if (cell.tile == Tile::Door && sight.within(21)) {
+        if (auto seen = memory.recognize(vertex, Place::Door, tick); !seen) return seen;
+    } else if (cell.tile == Tile::Stair && sight.within(18)) {
+        const auto place = at.floor == b.lowerFloor(cell.passage) ? Place::Up : Place::Down;
+        if (memory.firstStair < 0) memory.firstStair = tick;
+        if (auto seen = memory.recognize(vertex, place, tick); !seen) return seen;
+    } else if (cell.tile == Tile::Flight && sight.within(18)) {
+        if (auto seen = memory.recognize(vertex, Place::Flight, tick); !seen) return seen;
+    }
+
+    bool recognized = cell.tile == Tile::Pad && !dark && condition.smoke < 2 && sight.within(18);
+    if (cell.landmark >= 0) {
+        const auto& sign = b.landmarks()[cell.landmark];
+        if (noticesSign(sign, eye, condition, dark, b.generation() != 0)) {
+            const bool exit = sign.kind == LandmarkKind::Exit;
+            if (sight.within(exit ? 18 : 7)) {
+                if (auto read = memory.readLandmark(cell.landmark, sign); !read) return read;
+                recognized |= exit;
+            } else if (auto seen = memory.noticeLandmark(cell.landmark, vertex); !seen) return seen;
         }
     }
-    const bool pad = tile.tile == Tile::Pad && !dark && condition.smoke < 2 && withinMetres(eye, at, 4);
-    if (exit || pad) {
-        if (knowledge.firstExit < 0) knowledge.firstExit = tick;
-        return knowledge.recognizeExit(tile.vertex);
-    }
-    return {};
+    if (!recognized) return {};
+    if (memory.firstExit < 0) memory.firstExit = tick;
+    return memory.recognizeExit(vertex);
 }
 
-void countVisibleMotion(const Building& b, const DynamicArray<Agent>& people, AgentId id, Point observer, Point at,
-                        const Condition& cell, int (&directions)[4]) {
-    if (!cell.occupant || cell.occupant == id) return;
-    const int other = int(*cell.occupant);
-    if (other < 0 || other >= people.GetSize()) return;
-    const auto& moving = people[other];
-    // Занятая бронь следующей клетки не является вторым наблюдаемым человеком.
-    if (!moving.moving() || b.cell(at).vertex != moving.motion.at) return;
-    const int direction = directionTo(at, b.point(*moving.destination()));
-    if (direction >= 0) {
-        const int distance = std::abs(at.x - observer.x) + std::abs(at.y - observer.y);
-        directions[direction] += std::max(1, 4 - distance / 4);
-    }
-}
-
-Status recordVisibleCells(const Building& b, const Conditions& world, const DynamicArray<Agent>& people,
-                          Agent& agent, Point center, int extent, int tick, bool dark, const Config& cfg, const auto& withinView) {
+Status recordVisibleCells(const Building& b, const Conditions& world, Agent& agent, Point center,
+                          int extent, int tick, bool dark, const auto& withinView) {
     auto& knowledge = agent.knowledge;
     const int xMin = std::max(0, center.x - extent), xMax = center.x + std::min(extent, b.width() - 1 - center.x);
     const int yMin = std::max(0, center.y - extent), yMax = center.y + std::min(extent, b.height() - 1 - center.y);
-    int directions[4]{};
     for (int y = yMin; y <= yMax; ++y)
         for (int x = xMin; x <= xMax; ++x) {
             const Point p{x, y, center.floor};
@@ -162,12 +162,9 @@ Status recordVisibleCells(const Building& b, const Conditions& world, const Dyna
             if (auto seen = knowledge.observeCell(vertex, impassable(cell), tick, cell.smoke,
                                                   cell.occupant && cell.occupant != agent.id); !seen)
                 return seen;
-            if (auto learned = readLocalFeatures(b, agent, center, p, tile, cell, dark, cfg, tick); !learned) return learned;
+            if (auto learned = readLocalFeatures(b, agent, center, p, tile, cell, dark, tick); !learned) return learned;
             if (auto shown = knowledge.visible.Append(vertex); !shown) return shown;
-            countVisibleMotion(b, people, agent.id, center, p, cell, directions);
         }
-    for (int i = 0; i < 4; ++i)
-        knowledge.crowd[i] = knowledge.crowd[i] / 2 + std::min(8, directions[i]);
     return {};
 }
 
@@ -195,6 +192,8 @@ Status learnVisibleEdges(const Building& b, Agent& agent, VertexId vertex, int t
         // Поручень позволяет обнаружить следующий участок марша рядом с собой.
         if (vertex == agent.motion.at && stair(b.tile(vertex)) && stair(b.tile(neighbor))) {
             if (auto result = knowledge.learnCell(neighbor, {}, tick); !result) return result;
+            if (b.tile(neighbor) == Tile::Flight)
+                if (auto seen = knowledge.recognize(neighbor, Place::Flight, tick); !seen) return seen;
             return knowledge.learn(edge);
         }
         if (knowledge.observedAt(neighbor) == tick) return knowledge.learn(edge);
@@ -203,7 +202,12 @@ Status learnVisibleEdges(const Building& b, Agent& agent, VertexId vertex, int t
 }
 } // namespace
 
-Status observe(const Building& b, const Conditions& world, const DynamicArray<Agent>& people, Agent& a,
+int sightRange(int radius, int smoke, bool dark) {
+    if (smoke) radius = std::max(1, (radius + 1) / (smoke + 1));
+    return dark ? std::max(1, (radius + 2) / 3) : radius;
+}
+
+Status observe(const Building& b, const Conditions& world, Agent& a,
                int tick, const Config& cfg, bool dark) {
     if (world.GetSize() != b.graph().VertexCount())
         return Fail(ErrorCode::InvalidState, "Размер состояния мира не соответствует зданию.");
@@ -216,8 +220,7 @@ Status observe(const Building& b, const Conditions& world, const DynamicArray<Ag
     auto& k = a.knowledge;
     const auto center = b.point(a.motion.at);
     const int smoke = world[a.motion.at.Index()].smoke;
-    int radius = smoke ? std::max(1, (base + 1) / (smoke + 1)) : base;
-    if (dark) radius = std::max(1, (radius + 2) / 3);
+    const int radius = sightRange(base, smoke, dark);
     const int extent = rangeInCells(radius);
     k.visible.Reset();
     k.lastObservationTick = tick;
@@ -236,7 +239,7 @@ Status observe(const Building& b, const Conditions& world, const DynamicArray<Ag
         }
         return cached != 0;
     };
-    if (auto result = recordVisibleCells(b, world, people, a, center, extent, tick, dark, cfg, withinView); !result)
+    if (auto result = recordVisibleCells(b, world, a, center, extent, tick, dark, withinView); !result)
         return result;
     if (k.knowsPlan()) return {};
 

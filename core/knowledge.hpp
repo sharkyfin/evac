@@ -5,6 +5,7 @@
 
 namespace evac {
 enum class Observation { Never, Current, Stale };
+enum class Cue { None, Door, Sign, Stair, Exit };
 enum class LevelSource { Unknown, Observed, Inferred, Prior };
 struct LevelBelief {
     std::optional<int> level, street;
@@ -24,7 +25,10 @@ struct LevelBelief {
         if (confidence > 40) confidence -= 10;
     }
     int towardsStreet() const {
-        return level && street ? (*street > *level) - (*street < *level) : 0;
+        if (!level) return 0;
+        // Первым этажом считаем улицу лишь как гипотезу, пока не прочитано иное.
+        const int estimate = street.value_or(1);
+        return (estimate > *level) - (estimate < *level);
     }
 };
 
@@ -32,9 +36,13 @@ struct Memory {
     static constexpr uint16_t never = UINT16_MAX; // Максимум 36 000 тактов на прогон.
     uint16_t observed{never}, visited{never}, avoidUntil{};
     uint16_t inspected : 4 = 0, smoke : 2 = 0;
-    bool known : 1 = false, forbidden : 1 = false, exit : 1 = false, flight : 1 = false, pad : 1 = false;
-    bool landing : 1 = false, crowded : 1 = false, arrival : 1 = false;
-    bool up : 1 = false, down : 1 = false;
+    bool known : 1 = false, forbidden : 1 = false;
+    Place place : 4 = Place::Unknown;
+    bool exit : 1 = false, pad : 1 = false, occupied : 1 = false;
+    int stairDirection() const { return place == Place::Up ? 1 : place == Place::Down ? -1 : 0; }
+    bool circulation() const {
+        return place == Place::Corridor || place == Place::Junction || place == Place::Hall;
+    }
     Observation freshness(int tick) const {
         if (observed == never) return Observation::Never;
         return tick - observed < 300 ? Observation::Current : Observation::Stale;
@@ -101,9 +109,14 @@ public:
     DynamicArray<UnreadSign> unreadSigns;
     LevelBelief level;
     int firstStair{-1}, firstExit{-1}, discoveries{}, lastProgress{};
+    bool stalled(int tick, int since = 0) const {
+        return tick - lastProgress >= 180 && tick - since >= 180;
+    }
     int64_t sightChecks{};
     int lastObservationTick{-1}, exits{};
-    int crowd[4]{};
+    VertexId returnTo{-1}, lastExit{-1};
+    Cue news{Cue::None};
+    bool knowsDoor{};
     bool mapChanged{true}, hazardsChanged{};
 
     [[nodiscard]] Status initialize(const Building&, bool staff);
@@ -112,14 +125,14 @@ public:
     [[nodiscard]] Status block(VertexId, int tick);
     [[nodiscard]] Status recognizeExit(VertexId);
     [[nodiscard]] Status rememberArrival(VertexId);
-    [[nodiscard]] Status observeCell(VertexId, bool blocked, int tick, uint8_t smoke, bool crowded);
+    [[nodiscard]] Status observeCell(VertexId, bool blocked, int tick, uint8_t smoke, bool occupied);
+    [[nodiscard]] Status recognize(VertexId, Place, int tick);
     [[nodiscard]] Status visit(VertexId, int tick);
     [[nodiscard]] Status avoid(VertexId, int until);
     [[nodiscard]] Status inspect(VertexId, uint8_t directions);
     [[nodiscard]] Status readLandmark(int id, const Landmark&);
     [[nodiscard]] Status noticeLandmark(int id, VertexId at);
     bool canApproachLandmark(VertexId, int tick) const;
-    [[nodiscard]] Status seeStair(VertexId, bool up, int tick);
     bool frontier(VertexId, int tick) const;
     void reviewed(VertexId, int tick);
     Memory recall(VertexId) const;

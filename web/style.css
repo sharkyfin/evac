@@ -402,6 +402,8 @@ input[type='number'] {
   left: 18px;
   width: 220px;
   padding: 13px;
+  max-height: calc(100dvh - 110px);
+  overflow: auto;
   z-index: 4;
   font-size: 12px;
 }

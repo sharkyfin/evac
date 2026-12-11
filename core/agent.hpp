@@ -5,11 +5,11 @@
 namespace evac {
 enum class Familiarity { Employee, Visitor, Stranger };
 enum class State { Idle, Sitting, Exploring, Following, Waiting, Stumble, AtPad, Evacuated };
-enum class Reason { Routine, ExitRoute, LocalStep, Frontier, Scan, Conflict, Push, Boarded, Return, Crowd, Stairs, Wait, Reaction, WaitForFlight, NoFrontier, Landmark };
+enum class Reason { Routine, ExitRoute, LocalStep, Frontier, Scan, Conflict, Push, Boarded, Return, Door, Stairs, Wait, Reaction, WaitForFlight, NoFrontier, Landmark, ApproachExit };
 struct Traits {
     Familiarity familiarity{};
     int speed{}, selfishness{}, model{}, radius{}, angle{};
-    int trust{50};
+    int recognition{recognitionPercent.mean};
 }; // см/с, проценты
 enum class AgentId : int {};
 struct Transit {
@@ -30,10 +30,9 @@ class NavigationState {
 
 public:
     Reason reason{Reason::Routine};
-    int nextExitSearch{}, nextFrontierSearch{}, lastKnownExits{}, replannedAt{-1};
+    int nextGoalSearch{}, nextFrontierSearch{}, replannedAt{-1};
     VertexId scanAt{-1};
     int scans{};
-    int recoverUntil{};
     VertexId recent[4]{};
     unsigned steps{};
     bool glance{};
@@ -45,6 +44,9 @@ public:
     const Path& path() const { return route; }
     int cursor() const { return nextIndex; }
     Reason routeReason() const { return plannedReason; }
+    VertexId target() const {
+        return route.vertices.IsEmpty() ? VertexId(-1) : route.vertices[route.vertices.GetCount() - 1];
+    }
     std::optional<VertexId> next() const {
         if (nextIndex < route.vertices.GetCount()) return route.vertices[nextIndex];
         return std::nullopt;
@@ -59,7 +61,7 @@ public:
         plannedReason = Reason::Routine;
     }
     void invalidate(int tick) {
-        replannedAt = tick;
+        replannedAt = nextGoalSearch = tick;
         clear();
     }
     [[nodiscard]] Status follow(Path path, Reason why) {
@@ -75,6 +77,7 @@ public:
 struct AgentMetrics {
     int distance{}, waitTicks{}, revisits{}, evacuationTick{-1};
     int scanTicks{}, exploreTicks{}, cycles{}, firstGoal{-1}, stalls{};
+    int goalReached{-1}, failedSearches{}, conflicts{};
     bool stalled{};
 };
 struct Agent {

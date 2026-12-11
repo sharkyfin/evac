@@ -48,6 +48,7 @@ struct Point {
 };
 enum class PassageId : int {};
 
+enum class Place : uint8_t { Unknown, Room, Door, Corridor, Junction, Hall, Up, Down, Flight };
 struct Cell {
     Tile tile{Tile::Floor};
     VertexId vertex{-1};
@@ -55,6 +56,7 @@ struct Cell {
     bool exitBoard{}; // Одна табличка на физический проём.
     int8_t rise{}; // Высота центра пути в подступенках над плитой своего этажа.
     int landmark{-1};
+    Place place{};
 };
 using GridGraph = UndirectedGraph<Point, int>;
 constexpr int dx[]{1, 0, -1, 0}, dy[]{0, 1, 0, -1};
@@ -218,7 +220,10 @@ public:
 [[nodiscard]] Result<Building> materialize(const Layout& layout);
 [[nodiscard]] Result<Building> generate(Map map, uint32_t seed);
 [[nodiscard]] Result<Building> generate(GenerationConfig);
-inline constexpr int maximumVision = 24;
+struct Distribution { int mean, deviation, minimum, maximum; };
+inline constexpr Distribution viewDistance{24, 4, 12, 36}, viewAngle{190, 10, 160, 210};
+inline constexpr Distribution walkingSpeed{134, 26, 60, 210}, recognitionPercent{100, 12, 65, 130};
+inline constexpr int maximumVision = viewDistance.maximum;
 enum class SimulationMode { Realistic };
 struct IncidentSettings {
     int probability{65}; // Проценты за интервал.
@@ -230,10 +235,9 @@ struct Config {
     IncidentSettings incidents;
     Map map{Map::Evolution};
     uint32_t seed{42};
-    int people{200}, employees{35}, visitors{35}, selfish{30}, vision{18}, fov{120};
+    int people{200}, employees{35}, visitors{35}, selfish{30}, vision{viewDistance.mean}, fov{viewAngle.mean};
     int limit{6000}, alarmTick{100}, capacity{8}, speedPercent{100};
     bool hazards{true}, profileSearch{};
-    bool activeGaze{true}, landmarks{true}, recovery{true};
 };
 [[nodiscard]] Status validate(const Config& c);
 // Выбор по ключу не расходует последовательности генерации событий и населения.

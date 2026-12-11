@@ -14,7 +14,7 @@ Status validate(const Config& c) {
         c.selfish < 0 || c.selfish > 100)
         return Fail(ErrorCode::InvalidArgument, "Проверьте проценты профилей.");
     if (c.vision < 1 || c.vision > maximumVision || c.fov < 45 || c.fov > 360)
-        return Fail(ErrorCode::InvalidArgument, "Радиус 1–24 м, угол 45–360°.");
+        return Fail(ErrorCode::InvalidArgument, "Радиус 1–36 м, угол 45–360°.");
     if (c.limit < 1 || c.limit > 36000 || c.alarmTick < 0 || c.alarmTick > 36000 || c.speedPercent < 50 ||
         c.speedPercent > 150 || c.capacity < 1)
         return Fail(ErrorCode::InvalidArgument, "Недопустимое время или вместимость.");
@@ -97,6 +97,8 @@ Result<VertexId> indexFloorCells(Layout& layout, const Building& building, GridG
                 if (!id)
                     return std::unexpected(id.error());
                 cell.vertex = *id;
+                if (cell.tile == Tile::Floor && cell.place == Place::Unknown && !layout.rooms.IsEmpty())
+                    cell.place = layout.levels[f].supportsPopulation() ? Place::Corridor : Place::Hall;
                 landingPad |= cell.tile == Tile::Pad;
                 exitCount += cell.tile == Tile::Exit || cell.tile == Tile::Pad;
                 if (cell.tile == Tile::Exit)
@@ -217,7 +219,7 @@ Status prepareFloors(Layout& layout) {
     return {};
 }
 
-Status validateProgram(const Layout& layout) {
+Status validateProgram(Layout& layout) {
     if (layout.rooms.IsEmpty() && layout.fixtures.IsEmpty() && layout.portals.IsEmpty()) return {};
     DynamicArray<int> owners;
     if (auto sized = owners.Resize(layout.cells.GetSize()); !sized) return sized;
@@ -232,6 +234,7 @@ Status validateProgram(const Layout& layout) {
                 auto& owner = owners[layout.index({x, y, room.floor})];
                 if (owner) return Fail(ErrorCode::InvalidTopology, "Помещения пересекаются.");
                 owner = i + 1;
+                layout.cells[layout.index({x, y, room.floor})].place = Place::Room;
             }
     }
     for (int i = 0; i < layout.fixtures.GetSize(); ++i) {

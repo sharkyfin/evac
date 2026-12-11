@@ -31,6 +31,9 @@ try {
   assert.equal(await get('research').locator('summary').textContent(), 'Информация');
   assert.equal(await get('compareToggle').getAttribute('aria-pressed'), 'false');
   assert.equal(await get('mapSize').textContent(), '80 × 80');
+  assert.equal(await get('vision').inputValue(), '24');
+  assert.equal(await get('vision').getAttribute('max'), '36');
+  assert.equal(await get('fov').inputValue(), '190');
   await get('play').click();
   await page.waitForFunction(() => document.querySelector('#time').textContent !== '00:00');
   await get('play').click();
@@ -73,6 +76,7 @@ try {
   await get('path').click();
   assert.ok(await get('inspector').isVisible());
   assert.match(await get('agentInfo').textContent(), /Агент/);
+  assert.match(await get('agentInfo').textContent(), /Распознавание ×\d\.\d{2}/u);
   await snap('inspector');
   await get('dismiss').click();
   await get('map').selectOption('0');
@@ -180,6 +184,12 @@ try {
         check(session.play(true));
         check(session.alarm());
       }
+      for (let id = 0; id < 10; id++) {
+        const left = check(a.inspect(0, id, 0)), right = check(a.inspect(1, id, 0));
+        for (const key of ['radius', 'angle', 'recognition', 'speed'])
+          if (!Number.isFinite(left[key]) || left[key] !== right[key]) throw Error('Разные профили в A/B');
+        if (left.sightRange !== left.radius) throw Error('Неверная дальность при нормальном освещении.');
+      }
       const geometry = check(a.geometry());
       if (geometry.schema !== 2 || !geometry.rooms.length || !geometry.portals.length || !geometry.fixtures.length ||
           !geometry.landmarks.some((sign) => sign.kind === 1) || geometry.topology !== check(b.geometry()).topology)
@@ -203,6 +213,11 @@ try {
       const saved = Array.from(original.people);
       check(a.step(20));
       if (!check(a.snapshot(0)).dark[0] || !check(a.snapshot(1)).dark[0]) throw Error('Свет не выключился в обоих прогонах.');
+      for (let id = 0; id < 10; id++) {
+        const info = check(a.inspect(0, id, 0));
+        if (info.dark && info.radius > 1 && info.sightRange >= info.radius)
+          throw Error('Сектор взгляда не уменьшился в темноте.');
+      }
       check(a.step(80));
       if (check(a.snapshot(0)).dark[0]) throw Error('Освещение не восстановилось.');
       if (!check(a.inspect(0, 0, 0)).history.length) throw Error('Не записана траектория агента.');

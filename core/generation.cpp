@@ -215,6 +215,12 @@ Status solveFloor(Layout& layout, int f, const Archetype& type, GraphRandom& pla
     for (int i = 0; i < plan->bands; ++i) {
         const auto strip = plan->eastWest[i];
         fill(layout, f, {1, strip.first, layout.width - 1, strip.end}, Tile::Floor);
+        for (int j = 0; j < plan->northSouth.GetSize(); ++j) {
+            const auto crossing = plan->northSouth[j];
+            for (int y = strip.first; y < strip.end; ++y)
+                for (int x = crossing.first; x < crossing.end; ++x)
+                    layout.cells[layout.index({x, y, f})].place = Place::Junction;
+        }
     }
     int nextPortal = firstPortal;
     for (int i = plan->firstRoom; i < layout.rooms.GetSize(); ++i) {

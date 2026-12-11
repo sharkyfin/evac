@@ -1,6 +1,7 @@
 #include "scenario.hpp"
 #include "GraphRandom.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace evac {
 Result<Scenario> Scenario::create(Config config, const DynamicArray<Event>& manual) {
@@ -139,6 +140,31 @@ Status Scenario::generateEvents(const DynamicArray<VertexId>& places) {
     return {};
 }
 
+namespace {
+// Метод Марсальи. Отбрасываем хвосты, чтобы на границах не возникали пики.
+int sample(GraphRandom& rng, Distribution profile) {
+    auto coordinate = [&] { return double(rng.Next()) / 2147483648. - 1.; };
+    for (;;) {
+        const double x = coordinate(), y = coordinate(), r = x * x + y * y;
+        if (r <= 0. || r >= 1.) continue;
+        const double value = profile.mean + profile.deviation * x * std::sqrt(-2. * std::log(r) / r);
+        if (value >= profile.minimum && value <= profile.maximum) return int(std::round(value));
+    }
+}
+
+void sampleTraits(Traits& traits, GraphRandom& roster, const Config& cfg, int id) {
+    // Фиксированный расход основной последовательности сохраняет спавны и роли.
+    GraphRandom walking(deterministicRoll(roster.Next(), 1, id));
+    GraphRandom sight(deterministicRoll(roster.Next(), 2, id));
+    GraphRandom reading(deterministicRoll(roster.Next(), 3, id));
+    traits.speed = sample(walking, walkingSpeed) * cfg.speedPercent / 100;
+    traits.radius = std::clamp((sample(sight, viewDistance) * cfg.vision + viewDistance.mean / 2) / viewDistance.mean,
+                               1, maximumVision);
+    traits.angle = std::clamp(sample(sight, viewAngle) + cfg.fov - viewAngle.mean, 45, 360);
+    traits.recognition = sample(reading, recognitionPercent);
+}
+} // namespace
+
 Status Scenario::generatePopulation(DynamicArray<VertexId>& places) {
     if (auto s = roster.Resize(config.people); !s) return s;
     GraphRandom rng(config.seed ^ 0xba9ea3u);
@@ -154,11 +180,7 @@ Status Scenario::generatePopulation(DynamicArray<VertexId>& places) {
         a.traits.familiarity = group < config.employees                     ? Familiarity::Employee
                                : group < config.employees + config.visitors ? Familiarity::Visitor
                                                                             : Familiarity::Stranger;
-        a.traits.speed = (70 + int((rng.Next() >> 8) % 131)) * config.speedPercent / 100;
-        a.traits.radius = std::max(1, config.vision - int(rng.Next() >> 31));
-        int angleVariation = int(rng.Next() % 11);
-        a.traits.angle = config.fov == 360 ? 360 : std::max(45, config.fov - angleVariation);
-        a.traits.trust = 20 + int(deterministicRoll(config.seed ^ 0x85e33u, 0, i) % 61);
+        sampleTraits(a.traits, rng, config, i);
         a.traits.selfishness =
             int((rng.Next() >> 8) % 100) < config.selfish ? 75 + int(rng.Next() % 26) : int(rng.Next() % 50);
         int costume = a.traits.familiarity == Familiarity::Employee ? 2 + 2 * int(config.map) : 0;

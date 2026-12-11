@@ -1,4 +1,5 @@
 #include "experiment.hpp"
+#include "perception.hpp"
 #include <emscripten/bind.h>
 #include <emscripten/heap.h>
 #include <algorithm>
@@ -152,7 +153,14 @@ class Session {
     }
 
 public:
-    // Обе новые симуляции создаются до переключения; ошибка конфигурации сохраняет открытую сцену.
+    val viewSettings() const {
+        auto settings = val::object();
+        settings.set("vision", viewDistance.mean);
+        settings.set("fov", viewAngle.mean);
+        settings.set("maximumVision", maximumVision);
+        return settings;
+    }
+    // При ошибке создания одного из прогонов открытая сцена сохраняется.
     val reset(int map, int strategyChoice, int people, int seed, int workers, int visitors, int selfish, int vision,
               int fov, bool hazards, int limit, int capacity, int speedPercent, int simulationMode,
               int probability, int interval, int intensity, int scale) {
@@ -508,10 +516,19 @@ public:
         o.set("readSigns", read);
         o.set("angle", a.traits.angle);
         o.set("radius", a.traits.radius);
+        o.set("recognition", a.traits.recognition);
+        o.set("place", int(a.knowledge.recall(a.motion.at).place));
+        o.set("failedSearches", a.metrics.failedSearches);
+        o.set("conflicts", a.metrics.conflicts);
+        o.set("cycles", a.metrics.cycles);
+        o.set("goalReached", a.metrics.goalReached);
+        o.set("firstStair", a.knowledge.firstStair);
+        o.set("firstExit", a.knowledge.firstExit);
         const int smoke = sim.state().cells[a.motion.at.Index()].smoke;
         const bool dark = sim.state().darkFloors[building->point(a.motion.at).level()];
         o.set("smoke", smoke);
         o.set("dark", dark);
+        o.set("sightRange", sightRange(a.traits.radius, smoke, dark));
         o.set("speed", a.traits.speed);
         o.set("selfish", a.traits.selfishness);
         return answer(o);
@@ -531,6 +548,7 @@ public:
 EMSCRIPTEN_BINDINGS(evac_session) {
     emscripten::class_<Session>("Session")
         .constructor<>()
+        .function("viewSettings", &Session::viewSettings)
         .function("reset", &Session::reset)
         .function("play", &Session::play)
         .function("step", &Session::step)

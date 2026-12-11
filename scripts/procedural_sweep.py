@@ -16,8 +16,7 @@ def cases():
         for seed in SEEDS:
             for hazards in (0, 1):
                 for mixed in (0, 1):
-                    yield map_name, seed, hazards, mixed, "full"
-            yield map_name, seed, 0, 0, "no-floor-signs"
+                    yield map_name, seed, hazards, mixed
 
 
 def study(binary, prefix):
@@ -28,14 +27,14 @@ def study(binary, prefix):
     ) as roster:
         run_writer = roster_writer = None
         profiles = Path(tmp) / "profiles.csv"
-        for name, seed, hazards, mixed, variant in cases():
+        for name, seed, hazards, mixed in cases():
             output = subprocess.check_output(
                 [
                     str(binary), "--map", name, "--seed", str(seed),
-                    "--people", "36", "--strategy", "both", "--vision", "18",
+                    "--people", "36", "--strategy", "both",
                     "--employees", str(35 * mixed), "--visitors", str(35 * mixed),
                     "--hazards", str(hazards), "--ticks", "1800", "--alarm", "50",
-                    "--landmarks", str(int(variant == "full")), "--profile", "1",
+                    "--profile", "1",
                     "--agents", str(profiles),
                 ],
                 text=True,
@@ -43,8 +42,7 @@ def study(binary, prefix):
             pair = list(csv.DictReader(io.StringIO(output)))
             if len(pair) != 2 or pair[0]["topology"] != pair[1]["topology"]:
                 raise RuntimeError(f"Different topology in A/B: {name}, {seed}")
-            for row in pair:
-                record = {"variant": variant, **row}
+            for record in pair:
                 if run_writer is None:
                     run_writer = csv.DictWriter(runs, fieldnames=record)
                     run_writer.writeheader()
@@ -52,7 +50,7 @@ def study(binary, prefix):
             with profiles.open() as stream:
                 for agent in csv.DictReader(stream):
                     record = {"map": name, "seed": seed, "hazards": hazards,
-                              "mixed": mixed, "variant": variant, **agent}
+                              "mixed": mixed, **agent}
                     if roster_writer is None:
                         roster_writer = csv.DictWriter(roster, fieldnames=record)
                         roster_writer.writeheader()

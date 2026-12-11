@@ -10,6 +10,7 @@ void waitForPassage(Agent& agent) {
     agent.navigation.reason = Reason::Conflict;
     agent.state = State::Waiting;
     ++agent.motion.blockedTicks;
+    ++agent.metrics.conflicts;
 }
 
 Status avoidTemporarily(Agent& agent, VertexId cell, int tick, int until) {
@@ -63,12 +64,17 @@ Status Movement::completeTransit(Agent& agent, VertexId target) {
                             (wayfinding.steps >= 4 && wayfinding.recent[slot] == target);
     if (shortCycle) {
         ++agent.metrics.cycles;
-        wayfinding.recoverUntil = clock + 64;
+        agent.knowledge.reviewed(target, clock);
     }
+    if (world.alarm && agent.metrics.goalReached < 0 && wayfinding.target() == target &&
+        agent.state == State::Following) agent.metrics.goalReached = clock;
     wayfinding.recent[slot] = target;
     ++wayfinding.steps;
     const Tile destination = building.cell(to).tile;
-    wayfinding.glance = destination == Tile::Door || (source.tile == Tile::Flight && destination == Tile::Stair);
+    wayfinding.glance = source.tile == Tile::Door || (source.tile == Tile::Flight && destination == Tile::Stair);
+    if (wayfinding.target() == target && wayfinding.routeReason() == Reason::Frontier)
+        wayfinding.scanAt = target;
+    wayfinding.scans = 0;
     const bool revisiting = agent.knowledge.visitedAt(target) != Memory::never;
     agent.metrics.revisits += revisiting;
     if (!revisiting || wayfinding.routeReason() == Reason::ExitRoute)
@@ -76,8 +82,11 @@ Status Movement::completeTransit(Agent& agent, VertexId target) {
     if (auto result = agent.knowledge.visit(target, clock); !result) return result;
     if (!world.alarm && building.cell(to).tile != Tile::Flight)
         motion.readyAt = clock + int(deterministicRoll(config.seed, clock, int(agent.id)) % 14);
-    else if (agent.state == State::Stumble)
+    else if (agent.state == State::Stumble) {
         motion.readyAt = clock + 4;
+        // После вытеснения даём встречному человеку освободить проход.
+        if (auto held = agent.knowledge.avoid(motion.previous, clock + 30); !held) return held;
+    }
     agent.state = State::Idle;
     return {};
 }
@@ -104,7 +113,8 @@ void Movement::startTransit(Agent& agent, VertexId target, bool pushed) {
         agent.state = State::Stumble;
     } else {
         route.advance();
-        agent.state = route.reason == Reason::ExitRoute ? State::Following : State::Exploring;
+        agent.state = route.reason == Reason::Frontier || route.reason == Reason::LocalStep
+            ? State::Exploring : State::Following;
     }
 }
 
@@ -181,13 +191,38 @@ Status Movement::yieldOnStairs(Agent& agent, VertexId target) {
 }
 
 Status Movement::handleOccupiedCell(Agent& agent, VertexId target, Agent& occupant) {
+    const Tile from = building.tile(agent.motion.at), to = building.tile(target);
+    const bool faceToFace = !occupant.moving() && occupant.navigation.next() == agent.motion.at;
+    // После закрытия выхода с марша люди могут возвращаться навстречу очереди.
+    // Сначала освобождаем площадку, затем по одному отступаем к ней.
+    if (faceToFace && to == Tile::Flight && agent.motion.blockedTicks >= 6) {
+        auto& passage = world.passages[int(building.cell(building.point(target)).passage)];
+        passage.drainUntil = clock + 150;
+        if (from == Tile::Stair) return yieldOnStairs(agent, target);
+        if (from == Tile::Flight && target != agent.motion.previous)
+            if (auto step = avoidTemporarily(agent, target, clock, clock + 15); !step) return step;
+    }
     ++stats.conflicts;
     if (telemetry) ++telemetry[target.Index()].conflicts;
-    const Tile from = building.tile(agent.motion.at), to = building.tile(target);
     const int turn = clock + int(agent.id);
     const int blocked = agent.motion.blockedTicks;
     if (from != Tile::Flight && to != Tile::Flight && to != Tile::Pad && blocked >= 24 && turn % 37 == 0)
         if (auto result = avoidTemporarily(agent, target, clock, clock + 12); !result) return result;
+
+    // Взаимный затор: один из стоящих отходит в свободную соседнюю клетку.
+    // Резерв исходной клетки снимается только после завершения обычного шага.
+    if (!stair(from) && !stair(to) && to != Tile::Pad && blocked >= 12 && turn % 7 == 0 &&
+        !occupant.moving() && occupant.motion.blockedTicks >= 6) {
+        auto side = findSideStep(agent.motion.at);
+        if (!side) return std::unexpected(side.error());
+        if (*side) {
+            if (auto avoided = avoidTemporarily(agent, target, clock, clock + 15); !avoided) return avoided;
+            startTransit(agent, **side);
+            agent.navigation.reason = Reason::Conflict;
+            ++agent.metrics.conflicts;
+            return {};
+        }
+    }
 
     const bool mayPush = !stair(from) && !stair(to) && agent.traits.selfishness >= 75 && blocked >= 3 &&
                          !occupant.moving() && occupant.state != State::AtPad && occupant.motion.readyAt <= clock;

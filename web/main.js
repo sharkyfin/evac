@@ -23,13 +23,14 @@ const reasons = [
   'Толчок',
   'Посадка',
   'Возврат по памяти',
-  'Видимое движение толпы',
+  'Выход из комнаты',
   'Лестничный переход',
   'Ожидание доступного пути',
   'Реакция на тревогу',
   'Ожидание рейса',
   'Нет достижимой границы исследования',
-  'Идёт к замеченной табличке',
+  'Подход к ориентиру',
+  'Ищет проход к видимому выходу',
 ];
 const flags = {
   graph: false, sight: false, cone: false, memory: false, path: false, history: false, search: false,
@@ -49,19 +50,21 @@ const fields = [
   ['employees', 'Сотрудники, %', 35, 0, 100],
   ['visitors', 'Посетители, %', 35, 0, 100],
   ['selfish', 'Доля эгоистов, %', 30, 0, 100],
-  ['vision', 'Радиус обзора, м', 18, 1, 24],
-  ['fov', 'Поле зрения, °', 120, 45, 360],
   ['limit', 'Лимит, такты по 0,1 с', 6000, 1, 36000],
   ['capacity', 'Мест в вертолёте', 8, 1, 2147483647],
   ['speedPercent', 'Темп ходьбы, %', 100, 50, 150],
 ];
-for (const [id, title, value, min, max] of [...fields, ...incidentFields]) {
-  const label = document.createElement('label'),
-    input = document.createElement('input');
-  label.textContent = title;
-  Object.assign(input, { id, type: 'number', min, max, value, required: true });
-  label.append(input);
-  (id.startsWith('incident') ? $('incidentFields') : document.querySelector('.fields')).append(label);
+function createFields({ vision, fov, maximumVision }) {
+  fields.push(['vision', 'Базовая дальность, м', vision, 1, maximumVision],
+              ['fov', 'Базовый угол, °', fov, 45, 360]);
+  for (const [id, title, value, min, max] of [...fields, ...incidentFields]) {
+    const label = document.createElement('label'),
+      input = document.createElement('input');
+    label.textContent = title;
+    Object.assign(input, { id, type: 'number', min, max, value, required: true });
+    label.append(input);
+    (id.startsWith('incident') ? $('incidentFields') : document.querySelector('.fields')).append(label);
+  }
 }
 const read = (id) => Number($(id).value);
 let engine,
@@ -285,7 +288,9 @@ function inspectAgent(id, redraw = true) {
   $('inspector').hidden = false;
   const k = detail;
   const goal = k.route.length > 1 ? k.route.at(-1) : null;
-  const algorithm = ['', 'Frontier · BFS', 'Дейкстра'][k.searchKind];
+  const algorithm = ['', 'Поиск в ширину', 'Дейкстра'][k.searchKind];
+  const place = ['Место не определено', 'В комнате', 'В дверном проёме', 'В коридоре', 'На пересечении',
+    'В холле', 'У подъёма', 'У спуска', 'На марше'][k.place];
   const role = ['Сотрудник', 'Посетитель', 'Незнакомец'][k.role];
   const source = ['Неизвестен', 'Прочитан', 'Выведен по переходу', 'Знакомая планировка'][k.levelSource];
   const signs = k.readSigns.slice(-3).map((id) => {
@@ -298,8 +303,14 @@ function inspectAgent(id, redraw = true) {
     `<strong>Агент ${id + 1}</strong>`,
     `${role} · ${(k.speed / 100).toFixed(2)} м/с`,
     `Эгоизм ${k.selfish}% · ${states[k.state]}`,
-    `Обзор ${k.radius} м · ${k.angle}°${k.dark ? " · темно" : ""}${k.smoke ? " · дым " + k.smoke + "/3" : ""}`,
-    reasons[k.reason],
+    `Обзор ${k.sightRange} м · ${k.angle}°${k.dark ? " · темно" : ""}${k.smoke ? " · дым " + k.smoke + "/3" : ""}`,
+    `Распознавание ×${(k.recognition / 100).toFixed(2)}`,
+    `${place} · ${reasons[k.reason]}`,
+    k.firstStair >= 0 ? `Замечена лестница · ${(k.firstStair / 10).toFixed(1)} с` : '',
+    k.firstExit >= 0 ? `Замечен выход · ${(k.firstExit / 10).toFixed(1)} с` : '',
+    k.goalReached >= 0 ? `Первая цель достигнута за ${(k.goalReached / 10).toFixed(1)} с от старта` : '',
+    k.failedSearches ? `Поиск без пути к выходу · ${k.failedSearches}` : '',
+    k.conflicts || k.cycles ? `Конфликты · ${k.conflicts} · циклы · ${k.cycles}` : '',
     `Видит: ${k.visible.length} · помнит на этаже: ${k.known.length}`,
     k.levelBelief === undefined ? 'Предполагаемый этаж неизвестен'
       : `Предполагаемый этаж ${floorLabel({ number: k.levelBelief })} · ${source}, уверенность ${k.levelConfidence}%`,
@@ -647,6 +658,7 @@ async function boot() {
   const { default: init } = await import(/* @vite-ignore */ url);
   const module = await init();
   engine = new module.Session();
+  createFields(engine.viewSettings());
   scene = new Scenery(inspectAgent);
   await scene.load();
   resetSimulation(readSettings());

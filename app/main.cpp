@@ -74,9 +74,6 @@ Status setConfigOption(Config& config, std::string_view key, std::string_view va
     else if (key == "--incident-scale") config.incidents.scale = n;
     else if (key == "--profile" && (n == 0 || n == 1)) config.profileSearch = n;
     else if (key == "--hazards" && (n == 0 || n == 1)) config.hazards = n;
-    else if (key == "--active-gaze" && (n == 0 || n == 1)) config.activeGaze = n;
-    else if (key == "--landmarks" && (n == 0 || n == 1)) config.landmarks = n;
-    else if (key == "--recovery" && (n == 0 || n == 1)) config.recovery = n;
     else return Fail(ErrorCode::InvalidArgument, "Неизвестный параметр или значение.");
     return {};
 }
@@ -109,9 +106,10 @@ Status writeHelp() {
                  "--seed N --people N --ticks N --alarm N --employees % --visitors % "
                  "--selfish % --vision m --fov deg --hazards 0|1 --capacity N --speed-percent N "
                  "--agents profiles.csv --event tick:type:vertex[:scale[:intensity[:duration]]] --profile 0|1 "
-                 "--active-gaze 0|1 --landmarks 0|1 --recovery 0|1 "
                  "--mode realistic --incident-probability % --incident-interval ticks "
-                 "--incident-intensity 1..3 --incident-scale 1..5\n";
+                 "--incident-intensity 1..3 --incident-scale 1..5\n"
+              << "--vision 1.." << maximumVision << " m (default " << viewDistance.mean
+              << "), --fov 45..360 deg (default " << viewAngle.mean << ")\n";
     if (!std::cout.flush()) return Fail(ErrorCode::Io, "Ошибка записи справки.");
     return {};
 }

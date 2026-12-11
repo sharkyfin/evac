@@ -1226,7 +1226,7 @@ export class Scenery {
     const at = detail.route[0];
     if (!at || !this.onCut(at)) return;
     const [x, z] = at, y = this.surface(at) + 0.27;
-    const radius = detail.radius / this.b.cellMetres;
+    const radius = detail.sightRange / this.b.cellMetres;
     const center = detail.gaze * Math.PI / 4, arc = detail.angle * Math.PI / 180;
     const edge = (step) => {
       const direction = center - arc / 2 + arc * step / 24;

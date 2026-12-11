@@ -55,12 +55,9 @@ Status fixedStudy() {
                     cfg.hazards = hazards;
                     cfg.employees = cfg.visitors = mixed ? 35 : 0;
                     cfg.profileSearch = true;
-                    for (int variant = 0; variant < 5; ++variant) {
+                    for (int variant = 0; variant < 2; ++variant) {
                         auto tested = cfg;
-                        tested.vision = variant == 0 ? 6 : 18;
-                        tested.activeGaze = variant != 2;
-                        tested.landmarks = variant != 3;
-                        tested.recovery = variant != 4;
+                        if (!variant) tested.vision = 6;
                         auto scenario = Scenario::create(*building, tested);
                         if (!scenario) return std::unexpected(scenario.error());
                         for (const auto policy : comparedStrategies) {
@@ -158,7 +155,7 @@ Status measureLatency(const Scenario& scenario, double preparation) {
 Status latencyStudy() {
     std::cout << "people,vision,ticks,scenario_ms,p50_tick_ms,p95_tick_ms,los_checks,memory_pages,search_cpu_ms\n";
     for (int count : {200, 1000, 5000})
-        for (int vision : {6, 18}) {
+        for (int vision : {6, viewDistance.mean}) {
             Config cfg;
             cfg.people = count;
             cfg.vision = vision;
