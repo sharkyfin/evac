@@ -2,11 +2,10 @@
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-const out = process.env.EVAC_SCREENSHOTS || fileURLToPath(new URL('../docs/screenshots/', import.meta.url));
-await mkdir(out, { recursive: true });
+const out = process.env.EVAC_SCREENSHOTS;
+if (out) await mkdir(out, { recursive: true });
 const browser = await chromium.launch({
   ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' }),
   headless: true,
@@ -20,8 +19,10 @@ try {
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
   });
-  const get = (id) => page.locator('#' + id),
-    snap = (name) => page.screenshot({ path: path.join(out, name + '.png') });
+  const get = (id) => page.locator('#' + id);
+  const snap = async (name) => {
+    if (out) await page.screenshot({ path: path.join(out, name + '.png') });
+  };
   await page.goto(process.env.EVAC_URL || 'http://127.0.0.1:4173');
   await page.waitForFunction(() => document.querySelector('#status').textContent === 'Обычная жизнь', null, {
     timeout: 90000,

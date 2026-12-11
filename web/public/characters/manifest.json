@@ -1,90 +1,10 @@
 [
-  {
-    "file": "Casual_Male.glb",
-    "clips": [
-      "Idle",
-      "Walk",
-      "Run",
-      "SitDown",
-      "RecieveHit"
-    ],
-    "rig": "CharacterArmature"
-  },
-  {
-    "file": "Casual_Female.glb",
-    "clips": [
-      "Idle",
-      "Walk",
-      "Run",
-      "SitDown",
-      "RecieveHit"
-    ],
-    "rig": "CharacterArmature"
-  },
-  {
-    "file": "Doctor_Male_Old.glb",
-    "clips": [
-      "Idle",
-      "Walk",
-      "Run",
-      "SitDown",
-      "RecieveHit"
-    ],
-    "rig": "CharacterArmature"
-  },
-  {
-    "file": "Doctor_Female_Young.glb",
-    "clips": [
-      "Idle",
-      "Walk",
-      "Run",
-      "SitDown",
-      "RecieveHit"
-    ],
-    "rig": "CharacterArmature"
-  },
-  {
-    "file": "Worker_Male.glb",
-    "clips": [
-      "Idle",
-      "Walk",
-      "Run",
-      "SitDown",
-      "RecieveHit"
-    ],
-    "rig": "CharacterArmature"
-  },
-  {
-    "file": "Worker_Female.glb",
-    "clips": [
-      "Idle",
-      "Walk",
-      "Run",
-      "SitDown",
-      "RecieveHit"
-    ],
-    "rig": "CharacterArmature"
-  },
-  {
-    "file": "Suit_Male.glb",
-    "clips": [
-      "Idle",
-      "Walk",
-      "Run",
-      "SitDown",
-      "RecieveHit"
-    ],
-    "rig": "CharacterArmature"
-  },
-  {
-    "file": "Suit_Female.glb",
-    "clips": [
-      "Idle",
-      "Walk",
-      "Run",
-      "SitDown",
-      "RecieveHit"
-    ],
-    "rig": "CharacterArmature"
-  }
+  "Casual_Male.glb",
+  "Casual_Female.glb",
+  "Doctor_Male_Old.glb",
+  "Doctor_Female_Young.glb",
+  "Worker_Male.glb",
+  "Worker_Female.glb",
+  "Suit_Male.glb",
+  "Suit_Female.glb"
 ]

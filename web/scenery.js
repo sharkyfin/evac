@@ -1016,8 +1016,8 @@ export class Scenery {
     const manifest = await (await fetch('./characters/manifest.json')).json(),
       loader = new GLTFLoader();
     this.models = await Promise.all(
-      manifest.map(async (m) => {
-        const g = await loader.loadAsync('./characters/' + m.file);
+      manifest.map(async (file) => {
+        const g = await loader.loadAsync('./characters/' + file);
         const bounds = new T.Box3().setFromObject(g.scene);
         return { scene: g.scene, clips: g.animations, scale: 2.25 / (bounds.max.y - bounds.min.y) };
       }),

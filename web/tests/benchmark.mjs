@@ -14,7 +14,7 @@ function simulationResult(csv) {
 }
 
 const [output, reference] = process.argv.slice(2);
-if (!output) throw Error('node web/benchmark.mjs <browser.csv> [native.csv]');
+if (!output) throw Error('npm --prefix web run benchmark -- <browser.csv> [native.csv]');
 const expected = reference && simulationResult(await readFile(reference, 'utf8'));
 const browser = await chromium.launch(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' });
 try {
