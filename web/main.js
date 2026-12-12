@@ -39,8 +39,8 @@ const flags = {
 const agentLayers = ['sight', 'cone', 'memory', 'path', 'history', 'search'];
 const telemetryLayers = ['heat', 'visits', 'exitFlow'];
 const incidentFields = [
-  ['incidentProbability', 'Вероятность за интервал, %', 65, 0, 100],
-  ['incidentInterval', 'Интервал, такты', 240, 40, 36000],
+  ['incidentProbability', 'Вероятность за интервал, %', 85, 0, 100],
+  ['incidentInterval', 'Интервал, такты', 160, 40, 36000],
   ['incidentIntensity', 'Интенсивность дыма', 2, 1, 3],
   ['incidentScale', 'Масштаб зоны и волн', 3, 1, 5],
 ];
@@ -81,6 +81,7 @@ let engine,
 let latest,
   series = [],
   acc = 0,
+  snapshotSpan = 1,
   last = 0;
 let layerCache = null;
 function unwrap(result) {
@@ -94,8 +95,9 @@ function showError(err) {
 }
 function setPlaying(active) {
   unwrap(engine.play(active));
+  if (!active) acc = 1;
   playing = active;
-  scene.redraw = true;
+  scene.setPlaybackResolution(playing && rate === 4);
   $('play').textContent = active ? 'Ⅱ' : '▶';
 }
 function clearSelection() {
@@ -106,13 +108,10 @@ function clearSelection() {
 
 function switchFloor(f) {
   level = f;
-  clearSelection();
+  if (!flags.history || selected === null) clearSelection();
   scene.selectFloor(level);
-  for (const btn of $('floors').children) {
-    const active = +btn.value === level;
-    btn.classList.toggle('selected', active);
-    btn.setAttribute('aria-pressed', String(active));
-  }
+  for (const btn of $('floors').children)
+    btn.setAttribute('aria-pressed', String(+btn.value === level));
   $('roomTitle').textContent = {
     [FloorRole.Entrance]: 'Входная будка',
     [FloorRole.Roof]: 'Вертолётная площадка',
@@ -156,25 +155,26 @@ function resetSimulation(cfg) {
   activeConfig = { ...cfg };
   if (changeGeometry) {
     b = unwrap(engine.geometry());
-    b.seed = cfg.seed;
     scene.reset(b);
+
+    const floors = $('floors');
+    floors.replaceChildren();
+    for (let f = b.floors - 1; f >= 0; --f) {
+      const button = document.createElement('button');
+      const label = floorLabel(b.levels[f]);
+      button.textContent = label;
+      button.value = f;
+      button.setAttribute('aria-label', 'Этаж ' + label);
+      button.onclick = () => switchFloor(f);
+      floors.append(button);
+    }
+    $('mapSize').textContent = b.width + ' × ' + b.height;
+    $('layoutInfo').textContent = `Seed ${b.seed} · помещений ${b.rooms.length} · лестниц ${b.wells.length} · предметов ${b.fixtures.length}`;
   } else scene.clearActors();
   setPlaying(false);
   $('error').hidden = true;
   acc = 0;
   series = [];
-  $('floors').replaceChildren();
-  for (let f = b.floors - 1; f >= 0; --f) {
-    const button = document.createElement('button');
-    const label = floorLabel(b.levels[f]);
-    button.textContent = label;
-    button.value = f;
-    button.setAttribute('aria-label', 'Этаж ' + label);
-    button.onclick = () => switchFloor(f);
-    $('floors').append(button);
-  }
-  $('mapSize').textContent = b.width + ' × ' + b.height;
-  $('layoutInfo').textContent = `Seed ${b.seed} · помещений ${b.rooms.length} · лестниц ${b.wells.length} · предметов ${b.fixtures.length}`;
   if (changeMap) {
     const entrance = b.levels.findIndex(({ role }) => role === FloorRole.Entrance);
     level = entrance >= 0 ? entrance : b.map === 2 ? 4 : 0;
@@ -184,10 +184,8 @@ function resetSimulation(cfg) {
 function clearCanvas(el) {
   const w = Math.max(1, Math.round(el.clientWidth * 2)),
     h = Math.max(1, Math.round(el.clientHeight * 2));
-  if (el.width !== w || el.height !== h) {
-    el.width = w;
-    el.height = h;
-  }
+  if (el.width !== w) el.width = w;
+  if (el.height !== h) el.height = h;
   const ctx = el.getContext('2d');
   ctx.clearRect(0, 0, w, h);
   return [ctx, w, h];
@@ -346,9 +344,11 @@ function inspectAgent(id, redraw = true) {
     signs.length ? `Прочитал: ${signs.join(', ')}` : '',
     `Новые сведения · такт ${k.lastFact}`,
     `Известные клетки выхода: ${k.exits} · повторных посещений: ${k.revisits}`,
-    goal ? `Цель на плане · (${goal[0]}, ${goal[1]})` : 'Маршрут пока не выбран',
+    goal ? `До текущей цели · переходов ${k.route.length - 1} · этаж ${floorLabel(b.levels[goal[2]])}, (${goal[0]}, ${goal[1]})`
+      : 'Маршрут пока не выбран',
     k.replannedAt >= 0 ? `Перепланирование на такте ${k.replannedAt}` : '',
-    `Шагов: ${Math.max(0, k.route.length - 1)} · в заторе: ${k.blockedTicks} такт.`,
+    k.blockedTicks ? `В заторе · ${k.blockedTicks} такт.` : '',
+    flags.history && k.history.length < 2 ? 'След появится после перехода в следующую клетку' : '',
     k.searchTick >= 0 ? `${k.searchKind} · ${k.searchCount} вершин, такт ${k.searchTick}` : 'Поиск ещё не записан',
   ].filter(Boolean).join('<br>');
   if (redraw) redrawLayers(true);
@@ -398,7 +398,7 @@ function redrawLayers(force = false) {
   const snapshot = latest;
   const telemetry = readTelemetry(force, snapshot.tick);
   scene.overlay(detail, flags, snapshot, telemetry);
-  if (force && $('stats').open) drawFloorMap(snapshot);
+  if ($('stats').open) drawFloorMap(snapshot);
   const legend = $('layerLegend');
   legend.hidden = !telemetry && !flags.density && !flags.search;
   const entries = [];
@@ -425,15 +425,13 @@ function redrawLayers(force = false) {
 
 function refreshView(teleport = false) {
   const snapshot = readSnapshot();
+  snapshotSpan = teleport ? 1 : Math.max(1, snapshot.tick - latest.tick);
   latest = snapshot;
-  scene.updateActors(snapshot, teleport);
-  if (selected !== null && (teleport || snapshot.tick % 3 === 0 || !playing)) inspectAgent(selected, false);
-  redrawLayers(teleport);
+  scene.updateActors(snapshot, teleport, rate === 4);
+  if (selected !== null && (teleport || !playing || snapshot.tick % 3 < snapshotSpan)) inspectAgent(selected, false);
   updateRunStatistics(snapshot);
-  if ($('stats').open) {
-    drawEvacuationChart();
-    drawFloorMap(snapshot);
-  }
+  if ($('stats').open) drawEvacuationChart();
+  redrawLayers(teleport);
   if (playing && snapshot.complete) setPlaying(false);
 }
 function renderFrame(now) {
@@ -442,14 +440,15 @@ function renderFrame(now) {
   try {
     if (playing) {
       acc += dt * rate * 10;
-      let budget = Math.min(4, Math.floor(acc));
+      const budget = Math.min(4, Math.floor(acc));
       if (budget) {
         unwrap(engine.step(budget));
-        acc -= budget;
+        acc = Math.min(1, acc - budget);
         refreshView();
       }
     }
-    scene.draw(playing ? Math.min(1, acc) : 1, playing ? dt * rate : 0);
+    // Показываем положение на один такт позади последнего снимка, даже если пришла пачка тактов.
+    scene.draw(playing ? 1 - (1 - acc) / snapshotSpan : 1, playing ? dt * rate : 0);
   } catch (err) {
     setPlaying(false);
     showError(err);
@@ -577,6 +576,7 @@ function bindPlaybackControls() {
   $('speed').onclick = () => {
     rate = rate === 4 ? 1 : rate * 2;
     $('speed').textContent = '×' + rate;
+    scene.setPlaybackResolution(playing && rate === 4);
   };
 }
 
@@ -630,6 +630,7 @@ function bindInspector() {
         const first = latest.people.find((p) => p[9] === level || p[10] === level);
         if (first) return inspectAgent(first[0]);
       }
+      if (key === 'history' && selected !== null) return inspectAgent(selected);
       redrawLayers(true);
     };
   $('dismiss').onclick = () => {

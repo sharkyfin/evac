@@ -175,13 +175,20 @@ try {
   assert.equal(await get('time').textContent(), '00:00');
 
   await page.setViewportSize({ width: 360, height: 800 });
+  const overviewCanvas = get('overview').locator('canvas');
+  assert.ok(await overviewCanvas.isHidden());
   await get('map').selectOption('2');
   await get('strategy').selectOption('reactive');
+  const mobileFloor = page.getByRole('button', { name: 'Этаж 6', exact: true });
+  await mobileFloor.click();
+  assert.equal(await mobileFloor.getAttribute('aria-pressed'), 'true');
   const [map, strategy, choice] = await Promise.all([
     get('map').boundingBox(), get('strategy').boundingBox(), page.locator('.choice').boundingBox(),
   ]);
   assert.ok(map.x >= choice.x && map.x + map.width <= strategy.x &&
     strategy.x + strategy.width <= choice.x + choice.width && choice.x + choice.width <= 360);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  assert.ok(await overviewCanvas.isVisible());
   const batches = await page.evaluate(async () => {
     const { default: init } = await import('/wasm/engine.mjs');
     const wasm = await init(),

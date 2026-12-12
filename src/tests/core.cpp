@@ -1331,6 +1331,13 @@ TEST(Diagnostics, RecordsTraceWithoutChangingRun) {
     ASSERT_TRUE(trace.search.target == VertexId(11) && trace.position(trace.size - 1) == VertexId(11));
     ASSERT_TRUE(observed->cellTelemetry()[11].evacuated == uint32_t(plain->rescued()));
     ASSERT_TRUE(plain->cellTelemetry().IsEmpty());
+
+    ASSERT_TRUE(plain->watchAgent(0));
+    const auto& recent = plain->agentTrace();
+    ASSERT_GT(recent.size, 1);
+    ASSERT_LE(recent.size, trace.size);
+    for (int i = 0; i < recent.size; ++i)
+        EXPECT_EQ(recent.position(i), trace.position(trace.size - recent.size + i));
 }
 
 TEST(Scenario, ForksIndependentRunsFromSharedInputs) {

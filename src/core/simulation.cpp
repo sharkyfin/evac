@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cassert>
+#include <iterator>
 
 constexpr int flightPeriod = 300, arrivalDelay = 120, departureDelay = 200;
 constexpr int reactionTicks = 20, scanInterval = 3, idleReviewInterval = 6;
@@ -101,7 +102,15 @@ Status Simulation::watchAgent(int id) {
     if (id < -1 || id >= people.GetSize()) return Fail(ErrorCode::OutOfRange, "Неизвестный агент.");
     if (id == observedAgent.agent) return {};
     observedAgent.select(id);
-    if (id >= 0) observedAgent.visit(people[id].motion.at);
+    if (id < 0) return {};
+
+    const auto& agent = people[id];
+    const auto& route = agent.navigation;
+    const unsigned capacity = std::size(route.recent);
+    if (route.steps == 1) observedAgent.visit(agent.motion.previous);
+    for (unsigned remaining = std::min(route.steps, capacity); remaining; --remaining)
+        observedAgent.visit(route.recent[(route.steps - remaining) % capacity]);
+    observedAgent.visit(agent.motion.at);
     return {};
 }
 

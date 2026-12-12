@@ -171,8 +171,8 @@ inline constexpr Distribution walkingSpeed{134, 26, 60, 210}, recognitionPercent
 inline constexpr int maximumVision = viewDistance.maximum;
 enum class Strategy { Cognitive, Reactive };
 struct IncidentSettings {
-    int probability{65}; // Проценты за интервал.
-    int interval{240};   // Такты.
+    int probability{85}; // Проценты за интервал.
+    int interval{160};   // Такты.
     int intensity{2}, scale{3}; // Дым 1–3, радиус и число волн 1–5.
 };
 struct Config {

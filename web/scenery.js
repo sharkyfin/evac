@@ -59,14 +59,16 @@ function disposeGroup(group) {
   });
   group.removeFromParent();
 }
+const maxPixelRatio = 1.7;
 function canvasView(host, shadows) {
-  const renderer = new T.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.7));
+  const canvas = document.createElement('canvas');
+  const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, maxPixelRatio));
   renderer.shadowMap.enabled = shadows;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.16;
-  host.append(renderer.domElement);
+  host.append(canvas);
   const scene = new T.Scene();
   scene.add(new T.HemisphereLight(0xffeed9, 0x8394ae, 1.65));
   const sun = new T.DirectionalLight(0xffd4a0, 2.55);
@@ -83,16 +85,19 @@ function canvasView(host, shadows) {
   const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 350);
   return { renderer, scene, camera, host };
 }
-function fit(v, height) {
-  const { clientWidth: w, clientHeight: h } = v.host;
+const rendererSize = new T.Vector2();
+function fit({ host, camera, renderer }, minWidth, minHeight) {
+  const { clientWidth: w, clientHeight: h } = host;
   if (!h || !w) return;
   const aspect = w / h;
-  v.camera.left = (-height * aspect) / 2;
-  v.camera.right = -v.camera.left;
-  v.camera.top = height / 2;
-  v.camera.bottom = -height / 2;
-  v.camera.updateProjectionMatrix();
-  v.renderer.setSize(w, h, false);
+  const height = Math.max(minHeight, minWidth / aspect) * 1.13;
+  camera.left = (-height * aspect) / 2;
+  camera.right = -camera.left;
+  camera.top = height / 2;
+  camera.bottom = -camera.top;
+  camera.updateProjectionMatrix();
+  renderer.getSize(rendererSize);
+  if (rendererSize.x !== w || rendererSize.y !== h) renderer.setSize(w, h, false);
 }
 function helicopter() {
   const p = new Parts();
@@ -558,11 +563,11 @@ function overview(b, helipad) {
 
 // Самостоятельный пояс фасада между двумя плитами. За стеклом нижних
 // этажей достаточно простенков и перекрытий, мебель видна только в разрезе.
-function facade(b, floor) {
+function hospitalFacade(b, floor) {
   const parts = new Parts(),
     H = b.floorHeight;
-  const trim = ['#c0d1cc', '#929789', '#8fabc0'][b.map];
-  const wall = ['#769896', '#525f5e', '#304d68'][b.map];
+  const trim = '#c0d1cc';
+  const wall = '#769896';
   const cx = (b.width - 1) / 2,
     cz = (b.height - 1) / 2;
   parts.part(cx, -0.22, cz, b.width + 0.28, 0.44, b.height + 0.28, trim);
@@ -582,10 +587,8 @@ function facade(b, floor) {
         const lit = (j * 19 + floor * 7 + side * 3 + 11 + j * floor * 5 + (alongX ? 7 : 2)) % 17 < 3;
         const glass = lit ? '#dcb989' : (j + floor) % 3 ? '#41617c' : '#567994';
         const x = (j + 0.5) * span - 0.5;
-        const h = [2.75, 1.35, 3.92][b.map];
-        panel(x, 2.45, 0.01, span - 0.22, h, 0.1, glass);
+        panel(x, 2.45, 0.01, span - 0.22, 2.75, 0.1, glass);
         panel(x - span / 2, 2.28, 0.07, 0.13, H - 0.43, 0.16, trim);
-        if (b.map === 2) panel(x, 3.27, 0.08, span, 0.09, 0.08, trim);
       }
       if (!alongX)
         for (const { at: [x, z, f], kind } of b.landmarks) {
@@ -1010,7 +1013,7 @@ export class Scenery {
     };
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(this.main.host);
-    this.observer.observe(this.side.host);
+    this.observer.observe(this.side.renderer.domElement);
   }
   async load() {
     const manifest = await (await fetch('./characters/manifest.json')).json(),
@@ -1065,7 +1068,7 @@ export class Scenery {
     this.roofHelicopter = null;
     this.levels = Array.from({ length: b.floors }, (_, f) => {
       const deck = floorModel(b, f),
-        shell = f === this.roofFloor || underground ? new T.Group() : b.map === 2 ? tower(b, f) : facade(b, f);
+        shell = f === this.roofFloor || underground ? new T.Group() : b.map === 2 ? tower(b, f) : hospitalFacade(b, f);
       deck.position.y = b.levels[f].height;
       this.stack.add(deck);
       if (b.map === 2) this.exterior.add(shell);
@@ -1081,11 +1084,9 @@ export class Scenery {
     const mid = (overviewY(b, 0) + overviewY(b, b.floors - 1)) / 2;
     this.side.camera.position.set(13, mid + (underground ? 6 : 8), 18);
     this.side.camera.lookAt(0, mid, 0);
-    this.resize();
   }
   selectFloor(level) {
     this.floor = level;
-    this.redraw = this.redrawSide = true;
     this.wellFocus = 0;
     const floor = this.b.levels[level];
     this.stack.position.y = -floor.height;
@@ -1100,8 +1101,6 @@ export class Scenery {
         if (o.isMesh) o.material.emissive.set(f === level ? '#7350cf' : '#000000');
       });
     });
-    this.clearOverlay();
-    this.graph = this.levels[level].graph;
     this.frameBuilding();
   }
   frameBuilding() {
@@ -1117,7 +1116,7 @@ export class Scenery {
     this.controls.update();
     this.resize();
   }
-  graphLayer() {
+  graphLayer(floor) {
     const b = this.b,
       area = b.width * b.height,
       data = [];
@@ -1128,10 +1127,8 @@ export class Scenery {
       if (!this.visibleEdge(a, n)) continue;
       for (const pt of [a, n]) data.push(pt[0], this.surface(pt) + 0.18, pt[1]);
     }
-    const graph = lines(data, 0x385ac2, 0.57);
-    this.levels[this.floor].deck.add(graph);
-    this.levels[this.floor].graph = graph;
-    return graph;
+    floor.graph = lines(data, 0x385ac2, 0.57);
+    floor.deck.add(floor.graph);
   }
   cellIndex([x, z, f]) {
     return (f * this.b.height + z) * this.b.width + x;
@@ -1157,17 +1154,23 @@ export class Scenery {
     this.main.camera.updateProjectionMatrix();
     this.controls.update();
   }
+  setPlaybackResolution(fast) {
+    const { renderer } = this.main;
+    const ratio = Math.min(window.devicePixelRatio, fast ? 1.25 : maxPixelRatio);
+    if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
+    this.redraw = true;
+  }
   resize() {
     if (!this.b) return;
     this.redraw = this.redrawSide = true;
-    const aspect = this.main.host.clientWidth / Math.max(1, this.main.host.clientHeight);
     const { left, top, right, bottom, role, height: elevation } = this.b.levels[this.floor ?? 0];
     const width = (right - left) * 0.93 + (bottom - top) * 0.38;
     const fullHeight = (bottom - top) * 0.64 + (right - left) * 0.26 + 5;
     const height = fullHeight + (this.terrain ? role === FloorRole.Entrance ? 12 : 20 : elevation * 0.66);
-    fit(this.main, Math.max(height, (width * 1.1) / aspect) * 1.13);
-    const sideAspect = this.side.host.clientWidth / Math.max(1, this.side.host.clientHeight);
-    fit(this.side, Math.max(this.b.floors * 1.35 + 4.3, 9.4 / sideAspect) * 1.13);
+    fit(this.main, width * 1.1, height);
+    const preview = this.side.renderer.domElement;
+    this.sideVisible = preview.clientWidth > 0 && preview.clientHeight > 0;
+    if (this.sideVisible) fit(this.side, 9.4, this.b.floors * 1.35 + 4.3);
   }
   releaseActor(a) {
     a.mixer?.stopAllAction();
@@ -1212,7 +1215,11 @@ export class Scenery {
       for (const at of detail.route)
         if (this.onCut(at)) parts.part(at[0], this.surface(at) + 0.32, at[1], 0.28, 0.22, 0.28, '#9863dc', ball);
     }
-    if (flags.history) this.drawTrail(detail.history, 0x4cdac6, 0.25);
+    if (flags.history) {
+      this.drawTrail(detail.history, 0x4cdac6, 0.25);
+      for (const at of detail.history)
+        if (this.onCut(at)) parts.part(at[0], this.surface(at) + 0.21, at[1], 0.28, 0.045, 0.28, '#4cdac6');
+    }
     if (!flags.search) return;
     for (const [i, at] of detail.search.entries()) {
       const size = i < 32 ? 0.54 : 0.32;
@@ -1283,15 +1290,16 @@ export class Scenery {
   }
   overlay(detail, flags, snapshot, telemetry = null) {
     this.clearOverlay();
-    if (flags.graph && !this.graph) this.graph = this.graphLayer();
-    if (this.graph) this.graph.visible = flags.graph;
+    const floor = this.levels[this.floor];
+    if (flags.graph && !floor.graph) this.graphLayer(floor);
+    if (floor.graph) floor.graph.visible = flags.graph;
     this.main.renderer.toneMappingExposure = snapshot.dark[this.floor] ? 0.34 : 1.16;
     const parts = new Parts();
     this.addHazardLayers(parts, snapshot);
     if (detail) this.addAgentLayers(parts, detail, flags);
     if (flags.density) this.addDensity(parts, snapshot);
     if (telemetry) this.addTelemetry(parts, flags, telemetry);
-    this.highlight.add(parts.finish());
+    if (parts.items.size) this.highlight.add(parts.finish());
   }
   createActor(id, model, detailed, x, z) {
     const source = this.models[model],
@@ -1335,23 +1343,24 @@ export class Scenery {
     }
     actor.mixer.timeScale = moving ? speed / 125 : 1;
   }
-  updateActors(snapshot, teleport = false) {
+  updateActors(snapshot, teleport, fast) {
     const visible = new Set();
     for (const [id, x, z, elevation, heading, state, model, speed, moving, lowerFloor, upperFloor] of snapshot.people) {
       if (this.floor !== lowerFloor && this.floor !== upperFloor) continue;
       visible.add(id);
       const center = this.controls.target;
       const detailed =
-        snapshot.total <= 200 || (this.main.camera.zoom > 1.3 && Math.hypot(x - center.x, z - center.z) < 8);
+        snapshot.total <= (fast ? 20 : 200) || (this.main.camera.zoom > 1.3 && Math.hypot(x - center.x, z - center.z) < 8);
       let actor = this.actors.get(id);
+      const previousPose = teleport ? null : actor?.dest;
       if (actor && actor.detailed !== detailed) {
         this.releaseActor(actor);
         actor = null;
       }
       actor ??= this.createActor(id, model, detailed, x, z);
-      actor.start.copy(actor.root.position);
+      if (previousPose) actor.start.copy(previousPose);
       actor.dest.set(x, elevation - this.b.levels[this.floor].height, z);
-      if (teleport) actor.start.copy(actor.dest);
+      if (!previousPose) actor.start.copy(actor.dest);
       actor.root.rotation.y = [Math.PI / 2, 0, -Math.PI / 2, Math.PI][heading];
       this.animateActor(actor, state, moving, speed, snapshot.alarm);
     }
@@ -1379,7 +1388,7 @@ export class Scenery {
   }
   draw(alpha, delta) {
     this.controls.update();
-    if (!delta && !this.redraw && !this.redrawSide) return;
+    if (!delta && !this.redraw && !(this.sideVisible && this.redrawSide)) return;
     this.redraw = false;
     for (const a of this.actors.values()) {
       a.root.position.lerpVectors(a.start, a.dest, alpha);
@@ -1388,7 +1397,7 @@ export class Scenery {
     if (this.roofHelicopter?.visible) this.roofHelicopter.userData.rotor.rotation.y += delta * 22;
     if (this.chopper?.visible) this.chopper.userData.rotor.rotation.y += delta * 22;
     this.main.renderer.render(this.main.scene, this.main.camera);
-    if (this.redrawSide || this.chopper.visible) {
+    if (this.sideVisible && (this.redrawSide || this.chopper.visible)) {
       this.side.renderer.render(this.side.scene, this.side.camera);
       this.redrawSide = false;
     }

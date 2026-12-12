@@ -101,6 +101,7 @@ Status Scenario::generateEvents(const DynamicArray<VertexId>& places) {
         {EventType::CloseExit, EventType::OpenExit},
     };
     constexpr int typeCount = sizeof(types) / sizeof(types[0]);
+    constexpr int extraFireChoices = 4;
     DynamicArray<VertexId> targets[typeCount];
     for (int i = 0; i < building.graph().VertexCount(); ++i) {
         const VertexId vertex(i);
@@ -117,9 +118,9 @@ Status Scenario::generateEvents(const DynamicArray<VertexId>& places) {
         auto roll = rng.Index(100);
         if (!roll) return std::unexpected(roll.error());
         if (*roll >= settings.probability) continue;
-        auto choice = rng.Index(typeCount);
+        auto choice = rng.Index(typeCount + extraFireChoices);
         if (!choice) return std::unexpected(choice.error());
-        const int type = firstIncident ? 0 : *choice;
+        const int type = firstIncident || *choice >= typeCount ? 0 : *choice;
         firstIncident = false;
         const bool usesDedicatedTargets = type == 2 || type == 5 || type == 7 || type == 8;
         const auto& eligible = usesDedicatedTargets ? targets[type] : places;
