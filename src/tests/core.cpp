@@ -1939,35 +1939,23 @@ static void learnPrefix(Agent& a, const Building& b, int count) {
     }));
 }
 
-TEST(Routing, FrontierSearchesForABoundaryAndReactiveChoosesALocalStep) {
+TEST(Routing, ReactiveExploresWithLocalSteps) {
     auto b = fixture(7, 1, "......E");
     ASSERT_TRUE(b);
-    for (auto strategy : {Strategy::Frontier, Strategy::Reactive}) {
-        Agent a;
-        learnPrefix(a, *b, 5);
-        for (int i = 0; i < 4; ++i) ASSERT_TRUE(a.knowledge.inspect(VertexId(i), 15));
-        Counters stats;
-        SearchWorkspace search;
-        AgentTrace trace;
-        trace.select(0);
-        search.observer = &trace;
-        ASSERT_TRUE(planRoute(a, true, 0, stats, search, strategy));
-        ASSERT_EQ(a.navigation.next(), VertexId(1));
-        EXPECT_EQ(a.cognition.intent.kind, Goal::None);
-        if (strategy == Strategy::Frontier) {
-            EXPECT_EQ(a.navigation.target(), VertexId(4));
-            EXPECT_EQ(trace.search.kind, SearchKind::BreadthFirst);
-            EXPECT_EQ(trace.search.target, VertexId(4));
-            EXPECT_EQ(stats.bfs, 1);
-        } else {
-            EXPECT_EQ(a.navigation.target(), VertexId(1));
-            EXPECT_EQ(stats.bfs, 0);
-        }
-        EXPECT_EQ(stats.dijkstra, 0);
-        ASSERT_TRUE(a.knowledge.block(VertexId(1), 1));
-        ASSERT_TRUE(planRoute(a, true, 1, stats, search, strategy));
-        EXPECT_FALSE(a.navigation.next());
-    }
+    Agent a;
+    learnPrefix(a, *b, 5);
+    for (int i = 0; i < 4; ++i) ASSERT_TRUE(a.knowledge.inspect(VertexId(i), 15));
+    Counters stats;
+    SearchWorkspace search;
+    ASSERT_TRUE(planRoute(a, true, 0, stats, search, Strategy::Reactive));
+    ASSERT_EQ(a.navigation.next(), VertexId(1));
+    EXPECT_EQ(a.cognition.intent.kind, Goal::None);
+    EXPECT_EQ(a.navigation.target(), VertexId(1));
+    EXPECT_EQ(stats.bfs, 0);
+    EXPECT_EQ(stats.dijkstra, 0);
+    ASSERT_TRUE(a.knowledge.block(VertexId(1), 1));
+    ASSERT_TRUE(planRoute(a, true, 1, stats, search, Strategy::Reactive));
+    EXPECT_FALSE(a.navigation.next());
 }
 
 TEST(Experiment, EachSelectedStrategyRunsToARecognizedExitAndLabelsItsCsv) {

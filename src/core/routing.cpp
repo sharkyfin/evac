@@ -108,37 +108,28 @@ static Status routeToExit(Agent& a, const KnownGraph& graph, int tick, Counters&
     return a.navigation.follow(Move(*path), Reason::ExitRoute);
 }
 
-enum class Priority { None, Boundary, Doorway, Passage, Junction, Door, Sign, Stair, Return, Approach };
+enum class Priority { None, Door, Sign, Stair, Return, Approach };
 
 struct Waypoint {
     VertexId target{-1};
     Priority priority{};
-    Reason reason{Reason::Explore};
+    Reason reason{};
     void offer(VertexId v, Priority rank, Reason why) {
         if (rank > priority) *this = {v, rank, why};
     }
 };
 
-static Priority frontierPriority(const Memory& m) {
-    if (m.place == Place::Junction) return Priority::Junction;
-    if (m.circulation()) return Priority::Passage;
-    return m.place == Place::Door ? Priority::Doorway : Priority::Boundary;
-}
-
-// Оба алгоритма могут идти к наблюдаемому ориентиру. Только Frontier
-// выбирает удалённую границу личной карты, когда ориентиров нет.
-struct Exploration {
+struct WaypointSearch {
     Agent& a;
     const Knowledge& k;
     int tick;
-    bool frontier;
     KnownGraph graph;
     bool leaving, returning, approaching;
     int distance;
     Waypoint best;
 
-    Exploration(Agent& agent, int now, Strategy strategy)
-        : a(agent), k(agent.knowledge), tick(now), frontier(strategy == Strategy::Frontier),
+    WaypointSearch(Agent& agent, int now)
+        : a(agent), k(agent.knowledge), tick(now),
           graph(k, now, !k.passable(k.returnTo, now)),
           leaving(k.knowsDoor && (k.recall(a.motion.at).place == Place::Room || k.recall(a.motion.at).place == Place::Unknown)),
           returning(graph.passable(k.returnTo)),
@@ -156,22 +147,21 @@ struct Exploration {
             best.offer(v, Priority::Sign, Reason::Landmark);
         if (leaving && m.place == Place::Door && v != a.motion.previous)
             best.offer(v, Priority::Door, Reason::Door);
-        if (!(frontier || approaching) || !k.needsScan(v, tick)) return;
-        if (approaching && graph.distanceSquared(v, k.lastExit) < distance) {
-            distance = graph.distanceSquared(v, k.lastExit);
+        if (!approaching || !k.needsScan(v, tick)) return;
+        const int remaining = graph.distanceSquared(v, k.lastExit);
+        if (remaining < distance) {
+            distance = remaining;
             best = {v, Priority::Approach, Reason::ApproachExit};
         }
-        if (frontier) best.offer(v, frontierPriority(m), Reason::Explore);
     }
 
     Status findWaypoint(Counters& stats, SearchWorkspace& search) {
         const bool stairs = k.firstStair >= 0 && (!k.level.level || k.level.towardsStreet());
         const bool landmarks = returning || approaching || stairs || !k.unreadSigns.IsEmpty();
-        if (!frontier && !leaving && !landmarks) return {};
+        if (!leaving && !landmarks) return {};
         ++stats.bfs;
         auto* trace = search.traceFor(a.id);
         if (trace) trace->begin(tick, SearchKind::BreadthFirst);
-        int examined = 0;
         auto visit = [&](VertexId v) {
             ++stats.expanded;
             if (trace) trace->visit(v);
@@ -181,9 +171,7 @@ struct Exploration {
             if (stairs) return false;
             if (best.priority == Priority::Sign) return true;
             if (!k.unreadSigns.IsEmpty()) return false;
-            if (best.priority == Priority::Door) return true;
-            return !leaving && (best.priority == Priority::Junction ||
-                                (best.priority != Priority::None && ++examined >= 128));
+            return best.priority == Priority::Door;
         };
         auto result = search.measure(stats, [&] { return search.bfs.Search(graph, a.motion.at, visit); });
         if (!result || best.priority == Priority::None) return result;
@@ -229,7 +217,7 @@ static bool keepRoute(const Agent& a, const KnownGraph& graph, int tick) {
     }
 }
 
-static Status planExploration(Agent& a, Strategy strategy, int tick, Counters& stats, SearchWorkspace& search) {
+static Status planReactive(Agent& a, int tick, Counters& stats, SearchWorkspace& search) {
     auto& route = a.navigation;
     auto& k = a.knowledge;
     const KnownGraph graph(k, tick);
@@ -239,7 +227,6 @@ static Status planExploration(Agent& a, Strategy strategy, int tick, Counters& s
     }
     if (route.next()) route.invalidate(tick);
     const bool arrived = route.target() == a.motion.at;
-    const bool inspect = arrived && route.routeReason() == Reason::Explore && k.needsScan(a.motion.at, tick);
     const bool review = tick >= route.nextGoalSearch || k.news != Cue::None || k.hazardsChanged ||
                         (arrived && route.routeReason() != Reason::LocalStep);
     route.clear();
@@ -253,27 +240,21 @@ static Status planExploration(Agent& a, Strategy strategy, int tick, Counters& s
         }
     }
     if (auto result = crossThreshold(a, graph, tick); !result || route.next()) return result;
-    if (inspect) {
-        route.reason = Reason::Scan;
-        return {};
+    if (review) {
+        WaypointSearch waypoints(a, tick);
+        if (auto result = waypoints.findWaypoint(stats, search); !result || route.next()) return result;
     }
-    if (review || strategy == Strategy::Frontier) {
-        Exploration exploration(a, tick, strategy);
-        if (auto result = exploration.findWaypoint(stats, search); !result || route.next()) return result;
-    }
-    if (strategy == Strategy::Reactive) return chooseNeighbor(a, graph, tick);
-    route.reason = k.needsScan(a.motion.at, tick) ? Reason::Scan : Reason::Wait;
-    return {};
+    return chooseNeighbor(a, graph, tick);
 }
 
 Status planRoute(Agent& agent, bool alarm, int tick, Counters& stats, SearchWorkspace& search, Strategy strategy) {
     if (!alarm) return planRoutineWalk(agent, tick, stats);
     if (strategy == Strategy::Cognitive) return planCognitive(agent, tick, stats, search);
-    auto result = planExploration(agent, strategy, tick, stats, search);
+    auto result = planReactive(agent, tick, stats, search);
     if (!result) return result;
     agent.knowledge.acknowledge();
     const auto reason = agent.navigation.routeReason();
-    if (agent.metrics.firstGoal < 0 && agent.navigation.next() && reason != Reason::Explore && reason != Reason::LocalStep)
+    if (agent.metrics.firstGoal < 0 && agent.navigation.next() && reason != Reason::LocalStep)
         agent.metrics.firstGoal = tick;
     return {};
 }

@@ -8,8 +8,8 @@ inline Status IgnoreSettledVertex::operator()(VertexId) const noexcept { return 
 
 template <class G, class Cost, class Weight>
 Status RelaxOutgoing(const G& graph, VertexId current, Weight& weight,
-    const DynamicArray<bool>& settled, ShortestPaths<Cost>& paths, DistanceQueue<Cost>* queue = nullptr,
-    DistanceOverflowPolicy overflowPolicy = DistanceOverflowPolicy::Report, DynamicArray<VertexId>* touched = nullptr) {
+    const DynamicArray<bool>& settled, ShortestPaths<Cost>& paths, DistanceQueue<Cost>& queue,
+    DynamicArray<VertexId>* touched) {
     const Cost distance = paths.distance[current.Index()].value;
     return graph.ForEachOutgoing(current, [&](VertexId neighbor, EdgeId edge) -> Status {
         if (!neighbor.Fits(settled.GetSize())) return Fail(ErrorCode::InvalidTopology, "Нарушена согласованность данных графа.");
@@ -24,52 +24,24 @@ Status RelaxOutgoing(const G& graph, VertexId current, Weight& weight,
         };
         if (auto read = ReadWeight(graph.EdgeData(edge), directed, edgeCost); !read) return read;
         Cost candidate{};
-        if (!TryAddDistance(distance, edgeCost, candidate)) {
-            if (overflowPolicy == DistanceOverflowPolicy::Skip) return {};
+        if (!TryAddDistance(distance, edgeCost, candidate))
             return Fail(ErrorCode::Overflow, "Значение веса слишком велико.");
-        }
 
         auto& previous = paths.distance[next];
         if (previous.known && candidate >= previous.value) return {};
         if (touched && !previous.known) {
             if (auto added = touched->Append(neighbor); !added) return added;
         }
-        if (queue) {
-            if (auto added = queue->Add({neighbor, candidate}); !added) return added;
-        }
+        if (auto added = queue.Add({neighbor, candidate}); !added) return added;
         previous = {candidate, true};
         paths.predecessor[next] = {current, edge};
         return {};
     });
 }
 
-template <class G, class Cost, class Weight, class OnSettle>
-Status ScanDense(const G& graph, Weight& weight, ShortestPaths<Cost>& paths,
-    DynamicArray<bool>& settled, OnSettle& onSettle) {
-    const int count = paths.distance.GetSize();
-    for (int step = 0; step < count; ++step) {
-        int closest = 0;
-        bool found = false;
-        for (int i = 0; i < count; ++i) {
-            if (settled[i] || !paths.distance[i].known) continue;
-            if (!found || paths.distance[i].value < paths.distance[closest].value) {
-                closest = i;
-                found = true;
-            }
-        }
-        if (!found) break;
-        const VertexId current(closest);
-        settled[closest] = true;
-        if (auto recorded = onSettle(current); !recorded) return recorded;
-        const auto relaxed = RelaxOutgoing(graph, current, weight, settled, paths);
-        if (!relaxed) return relaxed;
-    }
-    return {};
-}
-
 template <class G, class Cost, class Weight, class OnSettle, class Stop>
 Status ScanHeap(const G& graph, Weight& weight, ShortestPaths<Cost>& paths,
-    DynamicArray<bool>& settled, OnSettle& onSettle, DistanceOverflowPolicy overflowPolicy, Stop stop,
+    DynamicArray<bool>& settled, OnSettle& onSettle, Stop stop,
     DistanceQueue<Cost>& queue, DynamicArray<VertexId>* touched = nullptr) {
     if (auto added = queue.Add({paths.start, Cost{}}); !added) return added;
     while (!queue.IsEmpty()) {
@@ -79,7 +51,7 @@ Status ScanHeap(const G& graph, Weight& weight, ShortestPaths<Cost>& paths,
         settled[entry->vertex.Index()] = true;
         if (auto recorded = onSettle(entry->vertex); !recorded) return recorded;
         if (stop(entry->vertex)) break;
-        const auto relaxed = RelaxOutgoing(graph, entry->vertex, weight, settled, paths, &queue, overflowPolicy, touched);
+        const auto relaxed = RelaxOutgoing(graph, entry->vertex, weight, settled, paths, queue, touched);
         if (!relaxed) return relaxed;
     }
     return {};
@@ -101,39 +73,25 @@ Result<ShortestPaths<Cost>> PreparePaths(const G& graph, VertexId start,
     return paths;
 }
 
-template <class Cost, class G, class Weight, class OnSettle>
-Result<ShortestPaths<Cost>> FindShortestPaths(const G& graph, VertexId start, Weight& weight,
-    OnSettle& onSettle, bool useHeap, DistanceOverflowPolicy overflowPolicy = DistanceOverflowPolicy::Report) {
-    const int count = graph.VertexCount();
-    if (!start.Fits(count)) return Fail(ErrorCode::OutOfRange, "Вершина с таким ID отсутствует.");
+template <class G, class Weight, class OnSettle>
+auto DijkstraHeap(const G& graph, VertexId start, Weight&& weight, OnSettle&& onSettle) {
+    using Cost = decltype(auto(weight(**graph.EdgeData(EdgeId{}))));
+    using SearchResult = Result<ShortestPaths<Cost>>;
+    if (!start.Fits(graph.VertexCount()))
+        return SearchResult(Fail(ErrorCode::OutOfRange, "Вершина с таким ID отсутствует."));
     const auto validated = graph.ForEachEdge([&](EdgeId edge, VertexId, VertexId) {
         Cost cost{};
         return ReadWeight(graph.EdgeData(edge), weight, cost);
     });
-    if (!validated) return std::unexpected(validated.error());
+    if (!validated) return SearchResult(std::unexpected(validated.error()));
 
     DynamicArray<bool> settled;
-    auto prepared = PreparePaths<Cost>(graph, start, settled);
-    if (!prepared) return prepared;
-    auto& paths = *prepared;
+    auto paths = PreparePaths<Cost>(graph, start, settled);
+    if (!paths) return paths;
     DistanceQueue<Cost> queue;
-    const auto scanned = useHeap ? ScanHeap(graph, weight, paths, settled, onSettle, overflowPolicy, [](VertexId) { return false; }, queue)
-                                 : ScanDense(graph, weight, paths, settled, onSettle);
-    if (!scanned) return std::unexpected(scanned.error());
-    return prepared;
-}
-
-template <class G, class Weight, class OnSettle>
-auto DijkstraDense(const G& graph, VertexId start, Weight&& weight, OnSettle&& onSettle) {
-    using Cost = decltype(auto(weight(**graph.EdgeData(EdgeId{}))));
-    return FindShortestPaths<Cost>(graph, start, weight, onSettle, false);
-}
-
-template <class G, class Weight, class OnSettle>
-auto DijkstraHeap(const G& graph, VertexId start, Weight&& weight, OnSettle&& onSettle,
-    DistanceOverflowPolicy overflowPolicy) {
-    using Cost = decltype(auto(weight(**graph.EdgeData(EdgeId{}))));
-    return FindShortestPaths<Cost>(graph, start, weight, onSettle, true, overflowPolicy);
+    const auto scanned = ScanHeap(graph, weight, *paths, settled, onSettle, [](VertexId) { return false; }, queue);
+    if (!scanned) return SearchResult(std::unexpected(scanned.error()));
+    return paths;
 }
 
 template <class Cost>
@@ -179,8 +137,7 @@ Status DijkstraWorkspace<Cost>::Search(const G& graph, VertexId start, Weight we
         const int i = v.Index();
         return record(v, paths.distance[i].value, v == start ? Predecessor{} : paths.predecessor[i]);
     };
-    return ScanHeap(graph, weight, paths, settled, onSettle, DistanceOverflowPolicy::Report,
-                    stop, queue, &touched);
+    return ScanHeap(graph, weight, paths, settled, onSettle, stop, queue, &touched);
 }
 
 template <class Cost>

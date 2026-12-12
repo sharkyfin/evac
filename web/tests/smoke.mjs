@@ -31,6 +31,8 @@ try {
   assert.deepEqual(await page.locator('.choice select').evaluateAll(nodes => nodes.map(n => n.id)), ['map', 'strategy']);
   assert.equal(await page.locator('.choice button').count(), 0);
   assert.equal(await get('strategy').inputValue(), 'cognitive');
+  assert.deepEqual(await get('strategy').locator('option').evaluateAll(options => options.map(o => o.value)),
+    ['cognitive', 'reactive']);
   assert.equal(await get('research').locator('summary').textContent(), 'Информация');
   assert.equal(await get('mapSize').textContent(), '80 × 80');
   assert.equal(await get('vision').inputValue(), '24');
@@ -150,20 +152,18 @@ try {
   assert.equal(rows[1].split(',').length, rows[0].split(',').length);
   assert.match(rows[1], /,Cognitive,20,/);
   const layoutInfo = await get('layoutInfo').textContent();
-  for (const [key, name] of [['frontier', 'Frontier'], ['reactive', 'Reactive']]) {
-    await get('strategy').selectOption(key);
-    assert.equal(await get('time').textContent(), '00:00');
-    assert.equal(await get('layoutInfo').textContent(), layoutInfo);
-    await get('alarm').click();
-    await page.waitForFunction(() => document.querySelector('#time').textContent >= '00:01');
-    await get('play').click();
-    const download = page.waitForEvent('download');
-    await get('csv').click();
-    const data = (await readFile(await (await download).path(), 'utf8')).trim().split('\n');
-    assert.equal(data.length, 2);
-    assert.equal(data[1].split(',')[2], name);
-    assert.ok(Number(data[1].split(',')[data[0].split(',').indexOf('tick')]) >= 10);
-  }
+  await get('strategy').selectOption('reactive');
+  assert.equal(await get('time').textContent(), '00:00');
+  assert.equal(await get('layoutInfo').textContent(), layoutInfo);
+  await get('alarm').click();
+  await page.waitForFunction(() => document.querySelector('#time').textContent >= '00:01');
+  await get('play').click();
+  const reactiveDownload = page.waitForEvent('download');
+  await get('csv').click();
+  const data = (await readFile(await (await reactiveDownload).path(), 'utf8')).trim().split('\n');
+  assert.equal(data.length, 2);
+  assert.equal(data[1].split(',')[2], 'Reactive');
+  assert.ok(Number(data[1].split(',')[data[0].split(',').indexOf('tick')]) >= 10);
   await get('strategy').selectOption('cognitive');
   await get('reset').click();
   assert.equal(await get('time').textContent(), '00:00');

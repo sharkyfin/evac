@@ -2,7 +2,7 @@
 
 EVAC моделирует поиск выхода в частично наблюдаемом здании. При навигации **Cognitive** агент запоминает результаты исследования ветвей и выбирает следующую цель на личной карте. При выборе он учитывает время пути, замеченный дым, очередь и давность наблюдений. Инспектор показывает, какая информация изменила решение.
 
-Рядом с картой можно выбрать алгоритм навигации. **Cognitive** оценивает цели по личной карте агента. **Frontier** ищет границу известных участков обходом в ширину. **Reactive Greedy** при разведке выбирает один ближайший шаг. По умолчанию выбран Cognitive. Смена алгоритма начинает новый прогон с тем же seed и настройками. [Устройство навигации](docs/architecture.md#навигация) · [Результаты и ограничения](docs/experiments.md#сравнение-алгоритмов).
+Рядом с картой можно выбрать алгоритм навигации. **Cognitive** оценивает цели по личной карте агента. **Reactive Greedy** при разведке выбирает один ближайший шаг. По умолчанию выбран Cognitive. Смена алгоритма начинает новый прогон с тем же seed и настройками. [Устройство навигации](docs/architecture.md#навигация) · [Архив сравнения алгоритмов](docs/experiments.md#сравнение-алгоритмов).
 
 EVAC предназначен для исследования алгоритмов. Поведение людей требует эмпирической калибровки и валидации. Модель не сертифицирована для расчёта безопасности зданий.
 
@@ -54,7 +54,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build --parallel 4
 ctest --test-dir build --output-on-failure
 ./build/evac --map hospital --people 20 --seed 7 --alarm 50 --ticks 600 --agents profiles.csv > cognitive.csv
-./build/evac --map hospital --people 20 --seed 7 --strategy frontier > frontier.csv
+./build/evac --map hospital --people 20 --seed 7 --strategy reactive > reactive.csv
 ./build/evac --map bunker --people 100 --employees 0 --visitors 0 --seed 42 --ticks 6000 --agents people.csv > bunker.csv
 ./build/evac_wayfinding 26 0 > scenario.csv 2> agent.trace
 ./build/evac_series summary.csv > runs.csv
@@ -65,7 +65,7 @@ ctest --test-dir build --output-on-failure
 ./build/evac_study latency > latency.csv
 ```
 
-CLI выдаёт одну строку на запуск. Флаг `--strategy` принимает `cognitive`, `frontier` или `reactive`. Поле `strategy` в CSV подписывает выбранный алгоритм. В `evac_wayfinding`, `evac_series` и `evac_study` этот флаг ставится после позиционных аргументов. Воспроизводимость проверяет GoogleTest `Experiment.ReplaysScenarioFromBuildingDeterministically`.
+CLI выдаёт одну строку на запуск. Флаг `--strategy` принимает `cognitive` или `reactive`. Поле `strategy` в CSV подписывает выбранный алгоритм. В `evac_wayfinding`, `evac_series` и `evac_study` этот флаг ставится после позиционных аргументов. Воспроизводимость проверяет GoogleTest `Experiment.ReplaysScenarioFromBuildingDeterministically`.
 
 В браузере нажмите на агента и раскройте оценки в инспекторе. При следующем поиске появятся выбранная цель и до трёх рассмотренных альтернатив.
 

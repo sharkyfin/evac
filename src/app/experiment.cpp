@@ -8,7 +8,7 @@ std::string csvHeader() {
            "events,V,E,limit_s,tick,evacuated,complete,total_evac_time_if_complete,mean_time_evacuated,wait_"
            "ticks,conflicts,push_attempts,pushes,replans,dijkstra,settled,walk_cost_m,cpu_time_ms,alarm_"
            "tick,capacity,employee_percent,visitor_percent,speed_percent,max_claims,mean_claims,"
-           "actual_alarm_tick,event_script,remaining,search_cpu_ms,simulation_mode,incident_probability,incident_interval,incident_intensity,incident_scale,revisits,"
+           "actual_alarm_tick,event_script,remaining,search_cpu_ms,incident_probability,incident_interval,incident_intensity,incident_scale,revisits,"
            "topology,rooms,shafts,objects,scan_ticks,explore_ticks,cycles,stalls,discoveries,los_checks,memory_pages,"
            "evacuated_employees,evacuated_visitors,evacuated_strangers,bfs,expanded\n";
 }
@@ -50,7 +50,7 @@ static std::string csvRow(const Simulation& s, double ms, const Metrics& m) {
     }
     o << ',' << m.active << ',';
     if (c.profileSearch) o << n.searchMs;
-    o << ",realistic," << c.incidents.probability << ',' << c.incidents.interval << ','
+    o << ',' << c.incidents.probability << ',' << c.incidents.interval << ','
       << c.incidents.intensity << ',' << c.incidents.scale << ',' << m.revisits;
     const auto& b = s.layout();
     o << ',' << b.topologyHash() << ',' << b.rooms().GetSize() << ',' << b.wells().GetSize()
@@ -120,7 +120,7 @@ const char* strategyName(Strategy strategy) {
 Result<Strategy> parseStrategy(std::string_view key) {
     for (const auto& option : strategies)
         if (key == option.key) return option.id;
-    return Fail(ErrorCode::InvalidArgument, "Выберите один алгоритм — cognitive, frontier или reactive.");
+    return Fail(ErrorCode::InvalidArgument, "Выберите алгоритм cognitive или reactive.");
 }
 
 Result<Strategy> readStudyStrategy(int& argc, char** argv) {

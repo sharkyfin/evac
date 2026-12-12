@@ -11,7 +11,6 @@ struct StrategyOption {
 };
 inline constexpr StrategyOption strategies[]{
     {Strategy::Cognitive, "cognitive", "Cognitive"},
-    {Strategy::Frontier, "frontier", "Frontier"},
     {Strategy::Reactive, "reactive", "Reactive"},
 };
 

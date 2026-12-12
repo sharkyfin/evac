@@ -46,11 +46,6 @@ static Status setConfigOption(Config& config, std::string_view key, std::string_
         else return Fail(ErrorCode::InvalidArgument, "Неизвестная карта.");
         return {};
     }
-    if (key == "--mode") {
-        if (value == "realistic") return {};
-        return Fail(ErrorCode::InvalidArgument, "Неизвестный режим симуляции.");
-    }
-
     auto parsed = number(value);
     if (!parsed) return std::unexpected(parsed.error());
     const int n = *parsed;
@@ -95,11 +90,11 @@ static Status writeRun(const Scenario& scenario, const char* rosterFile) {
 }
 
 static Status writeHelp() {
-    std::cout << "evac --map hospital|bunker|evolution --strategy cognitive|frontier|reactive "
+    std::cout << "evac --map hospital|bunker|evolution --strategy cognitive|reactive "
                  "--seed N --people N --ticks N --alarm N --employees % --visitors % "
                  "--selfish % --vision m --fov deg --hazards 0|1 --capacity N --speed-percent N "
                  "--agents profiles.csv --event tick:type:vertex[:scale[:intensity[:duration]]] --profile 0|1 "
-                 "--mode realistic --incident-probability % --incident-interval ticks "
+                 "--incident-probability % --incident-interval ticks "
                  "--incident-intensity 1..3 --incident-scale 1..5\n"
               << "--vision 1.." << maximumVision << " m (default " << viewDistance.mean
               << "), --fov 45..360 deg (default " << viewAngle.mean << ")\n";

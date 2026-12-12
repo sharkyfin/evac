@@ -169,15 +169,13 @@ struct Distribution { int mean, deviation, minimum, maximum; };
 inline constexpr Distribution viewDistance{24, 4, 12, 36}, viewAngle{190, 10, 160, 210};
 inline constexpr Distribution walkingSpeed{134, 26, 60, 210}, recognitionPercent{100, 12, 65, 130};
 inline constexpr int maximumVision = viewDistance.maximum;
-enum class SimulationMode { Realistic };
-enum class Strategy { Cognitive, Frontier, Reactive };
+enum class Strategy { Cognitive, Reactive };
 struct IncidentSettings {
     int probability{65}; // Проценты за интервал.
     int interval{240};   // Такты.
     int intensity{2}, scale{3}; // Дым 1–3, радиус и число волн 1–5.
 };
 struct Config {
-    SimulationMode mode{SimulationMode::Realistic};
     Strategy strategy{Strategy::Cognitive};
     IncidentSettings incidents;
     Map map{Map::Evolution};

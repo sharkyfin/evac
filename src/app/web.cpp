@@ -512,12 +512,10 @@ public:
         if (belief.street) o.set("streetBelief", *belief.street);
         o.set("levelSource", int(belief.source));
         o.set("levelConfidence", belief.confidence);
-        o.set("lastProgress", a.knowledge.lastProgress);
         o.set("lastFact", a.knowledge.lastFact);
         o.set("relative", belief.relative);
         o.set("streetSource", int(belief.streetSource));
         o.set("streetConfidence", belief.streetConfidence());
-        if (belief.lastRead) o.set("lastRead", *belief.lastRead);
         if (sim.settings().strategy == Strategy::Cognitive) writeDecision(o, sim, a);
         auto read = val::array();
         for (int i = 0; i < a.knowledge.readSigns.GetSize(); ++i)
@@ -527,8 +525,6 @@ public:
         o.set("radius", a.traits.radius);
         o.set("recognition", a.traits.recognition);
         o.set("place", int(a.knowledge.recall(a.motion.at).place));
-        o.set("conflicts", a.metrics.conflicts);
-        o.set("cycles", a.metrics.cycles);
         o.set("goalReached", a.metrics.goalReached);
         o.set("firstStair", a.knowledge.firstStair);
         o.set("firstExit", a.knowledge.firstExit);

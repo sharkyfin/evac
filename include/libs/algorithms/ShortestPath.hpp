@@ -12,8 +12,6 @@ struct ShortestPaths {
     DynamicArray<Predecessor> predecessor;
 };
 
-enum class DistanceOverflowPolicy { Report, Skip };
-
 template <class Cost>
 struct DistanceEntry {
     VertexId vertex;
@@ -33,11 +31,7 @@ struct IgnoreSettledVertex {
 };
 
 template <class G, class Weight, class OnSettle = IgnoreSettledVertex>
-auto DijkstraDense(const G& graph, VertexId start, Weight&& weight, OnSettle&& onSettle = {});
-
-template <class G, class Weight, class OnSettle = IgnoreSettledVertex>
-auto DijkstraHeap(const G& graph, VertexId start, Weight&& weight, OnSettle&& onSettle = {},
-    DistanceOverflowPolicy overflowPolicy = DistanceOverflowPolicy::Report);
+auto DijkstraHeap(const G& graph, VertexId start, Weight&& weight, OnSettle&& onSettle = {});
 
 template <class Cost>
 [[nodiscard]] Result<Path> RestorePath(const ShortestPaths<Cost>& paths, VertexId target);

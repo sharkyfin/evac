@@ -165,7 +165,7 @@ static Status run(const Scenario& scenario, int cohort, int trace) {
                   << ',' << m.revisits << ',' << m.cycles << ',' << n.conflicts << ',' << m.memoryPages
                   << ',' << cpu << ',' << inputs(scenario) << ',' << totals.moves << ',' << totals.loops
                   << ',' << totals.returns << ',' << totals.noNews << ',' << totals.queue << ',' << m.scanTicks
-                  << ',' << m.totalWait << ',' << n.replans << ',' << n.dijkstra
+                  << ',' << m.totalWait << ',' << n.replans << ',' << (n.dijkstra + n.bfs)
                   << ',' << n.settled << ',' << totals.activeTicks << ',' << sim.tick() << ',';
         if (sim.rescued() == cfg.people) std::cout << times.back();
         std::cout << ',';
