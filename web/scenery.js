@@ -1,12 +1,42 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { FloorRole, floorLabel } from './levels.js';
 
 const cube = new T.BoxGeometry(),
   ball = new T.IcosahedronGeometry(1, 0);
 const tube = new T.CylinderGeometry(1, 0.8, 1, 10);
+const animationTime = { value: 0 };
+const fireTick = { value: 0 };
+const flameMaterial = new T.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+flameMaterial.onBeforeCompile = (shader) => {
+  shader.uniforms.fireTime = animationTime;
+  shader.uniforms.fireTick = fireTick;
+  shader.vertexShader = 'uniform float fireTime, fireTick;\nattribute float ignitionTick;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+    #include <begin_vertex>
+    float phase = fireTime * 10.0 + dot(instanceMatrix[3].xz, vec2(0.9, 1.3));
+    float growth = smoothstep(0.0, 30.0, fireTick - ignitionTick);
+    transformed.xz += position.y * 0.10 * vec2(sin(phase + position.x * 6.0), cos(phase));
+    transformed.y *= 1.0 + 0.19 * sin(phase + position.z * 7.0);
+    transformed *= mix(vec3(0.42, 0.24, 0.42), vec3(1.0), growth);
+  `);
+};
+const flame = mergeGeometries([[0, 0, 0.51, 3.05], [-0.29, -0.13, 0.33, 1.65], [0.25, 0.21, 0.36, 2.05]]
+  .map(([x, z, radius, height]) => {
+    const geometry = new T.ConeGeometry(radius, height, 6, 3).toNonIndexed();
+    const p = geometry.attributes.position, colors = [];
+    const ember = new T.Color('#d94817'), yellow = new T.Color('#fff378'), orange = new T.Color('#ff701b');
+    for (let i = 0; i < p.count; i++) {
+      const t = p.getY(i) / height + 0.5;
+      p.setXYZ(i, p.getX(i) + x + t * x * 0.55, t * height, p.getZ(i) + z);
+      const color = t < 0.33 ? ember.clone().lerp(yellow, t / 0.33) : yellow.clone().lerp(orange, (t - 0.33) / 0.67);
+      colors.push(color.r, color.g, color.b);
+    }
+    geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+    return geometry;
+  }));
 const palette = new Map();
 function material(color, alpha = 1) {
   const key = color + ':' + alpha;
@@ -29,7 +59,7 @@ function material(color, alpha = 1) {
 class Parts {
   items = new Map();
   part(x, y, z, w, h, d, color, shape = cube, alpha = 1, angle = 0, pitch = 0) {
-    const mat = material(color, alpha),
+    const mat = color.isMaterial ? color : material(color, alpha),
       key = shape.uuid + mat.uuid;
     if (!this.items.has(key)) this.items.set(key, { shape, mat, matrices: [] });
     const o = new T.Object3D();
@@ -39,12 +69,12 @@ class Parts {
     o.updateMatrix();
     this.items.get(key).matrices.push(o.matrix);
   }
-  finish() {
+  finish(shadows = true) {
     const group = new T.Group();
     for (const { shape, mat, matrices } of this.items.values()) {
       const mesh = new T.InstancedMesh(shape, mat, matrices.length);
       matrices.forEach((v, i) => mesh.setMatrixAt(i, v));
-      mesh.castShadow = true;
+      mesh.castShadow = shadows;
       mesh.receiveShadow = true;
       group.add(mesh);
     }
@@ -276,8 +306,8 @@ function surroundings(b) {
   }
   // Границы кварталов задают оси улиц. Длинные участки делятся на несколько
   // дворов, короткие занимают отдельные дома с отступами от тротуара.
-  const edgeX = b.map === 2 ? 65 : b.width / 2 + 16;
-  const edgeZ = b.map === 2 ? 65 : b.height / 2 + 16;
+  const edgeX = b.tower ? 65 : b.width / 2 + 16;
+  const edgeZ = b.tower ? 65 : b.height / 2 + 16;
   const xs = [-177, -edgeX - 49, -edgeX, edgeX, edgeX + 45, 177];
   const zs = [-177, -edgeZ - 54, -edgeZ, edgeZ, edgeZ + 51, 177];
   p.part(0, -0.6, 0, 380, 0.7, 380, '#293344');
@@ -320,7 +350,7 @@ function surroundings(b) {
       }
       for (const side of [-1, 1]) {
         box(side * (half / 2 - 2), -sign * 8, 0.13, half - 13, 0.22, 3.1, '#415e56');
-        if (b.map === 2) {
+        if (b.tower) {
           // Скверы остаются за пределами поворотного цоколя.
           const u = side * 42;
           box(u, -sign * 14, 0.36, 15, 0.68, 4.4, '#a4a299');
@@ -525,12 +555,12 @@ function overview(b, helipad) {
     else if (role === FloorRole.Entrance) {
       level = overviewEntrance(b, b.levels[f]);
       level.position.y = overviewY(b, f);
-    } else if (b.map === 2) level = tower(b, f, true);
+    } else if (b.tower) level = tower(b, f, true);
     else {
       const p = new Parts();
-      p.part(0, 0.68, 0, 7.6, 1.23, 4.7, b.map ? '#656963' : '#99b3ae');
+      p.part(0, 0.68, 0, 7.6, 1.23, 4.7, b.clinical ? '#99b3ae' : '#656963');
       p.part(0, 0.05, 0, 7.74, 0.12, 4.84, '#afb2ad');
-      if (b.map === 1) {
+      if (b.bunker) {
         for (const side of [-1, 1]) {
           p.part(0, 0.7, side * 2.36, 7.6, 0.86, 0.12, '#3e4442');
           for (let j = -3; j <= 3; j += 2) p.part(j, 0.68, side * 2.43, 0.17, 1.2, 0.14, '#9e9d8e');
@@ -552,7 +582,7 @@ function overview(b, helipad) {
     group.userData.levels.push(level);
     group.add(level);
   }
-  if (b.map === 1) {
+  if (b.bunker) {
     base.part(0, overviewY(b, 0) - 0.23, 0, 9.8, 0.46, 5.15, '#774d3b');
     const surface = overviewY(b, b.levels.findIndex(({ role }) => role === FloorRole.Entrance));
     base.part(0, surface - 0.12, 0, 9.86, 0.24, 5.26, '#d09a62');
@@ -729,7 +759,7 @@ function drawFloorFixtures(parts, layout, floor) {
           w, h, d, color, shape, opacity, angle + yaw, pitch);
       },
     };
-    drawFixture(oriented, tile, 0, 0, width - 0.12, layout.map === 0);
+    drawFixture(oriented, tile, 0, 0, width - 0.12, layout.clinical);
   }
 }
 // Один и тот же разрез показывает исходящий марш и марш в проёме нижней плиты.
@@ -739,7 +769,7 @@ function staircase(p, b, well, base) {
     steps = b.risers / 2,
     half = b.floorHeight / 2;
   const z = (depth) => entry + dir * depth;
-  const tread = b.map === 1 ? '#838e87' : '#bab5a7',
+  const tread = b.bunker ? '#838e87' : '#bab5a7',
     metal = '#435c64',
     edge = '#dfb959',
     rail = '#cbd3ca';
@@ -824,7 +854,6 @@ function floorModel(b, f) {
     base = f * w * h;
   const { left, top, right, bottom, role } = b.levels[f];
   const roof = role === FloorRole.Roof;
-  const doors = new Set(b.portals.filter(({ at }) => at[2] === f).map(({ at: [x, y] }) => y * w + x));
   drawFloorFixtures(p, b, f);
   for (const well of b.wells)
     if (f >= well[3] && f <= well[4]) stairOpening(p, b, well, f);
@@ -836,7 +865,7 @@ function floorModel(b, f) {
       if (t === 15 || t === 16 || t === 17) continue;
       const corridor = Math.abs(y - Math.floor(h / 2)) < 3;
       const floorColors =
-        b.map === 1
+        b.bunker
           ? ['#79827c', '#828984']
           : corridor
             ? ['#bcb8b2', '#c6c0b9']
@@ -854,7 +883,7 @@ function floorModel(b, f) {
         }
         let front = x === w - 1 || y === h - 1,
           height = outer ? (front ? 0.85 : 2.1) : 1.9;
-        let wallColor = b.map === 1 ? '#777e79' : outer ? '#b8bdbe' : '#c6bdb2';
+        let wallColor = b.bunker ? '#777e79' : outer ? '#b8bdbe' : '#c6bdb2';
         if (t === 2) {
           p.part(x, height / 2, y, 1, height, 1, '#8aaaba', cube, 0.28);
           p.part(x, height, y, 1, 0.11, 1, '#72828c');
@@ -871,7 +900,7 @@ function floorModel(b, f) {
       } else if (t === 8) {
         for (const offset of [-0.25, 0, 0.25]) p.part(x + offset, 0.02, y, 0.09, 0.04, 0.86, '#e1bd6e');
       } else if (t === 7) {
-        const acrossX = doors.has(y * w + x);
+        const acrossX = b.portals.has(idx);
         for (const s of [-1, 1])
           p.part(x + (acrossX ? 0 : s * 0.46), 0.9, y + (acrossX ? s * 0.46 : 0),
             acrossX ? 0.22 : 0.06, 1.8, acrossX ? 0.06 : 0.22, '#977e64');
@@ -985,7 +1014,9 @@ export class Scenery {
       this.redraw = true;
     });
     this.actors = new Map();
-    this.models = [];
+    this.detailed = false;
+    this.frameTime = 1 / 60;
+    this.simplifyFor = 0;
     this.highlight = new T.Group();
     this.main.scene.add(this.highlight);
     const canvas = this.main.renderer.domElement;
@@ -1018,17 +1049,17 @@ export class Scenery {
   async load() {
     const manifest = await (await fetch('./characters/manifest.json')).json(),
       loader = new GLTFLoader();
-    this.models = await Promise.all(
-      manifest.map(async (file) => {
-        const g = await loader.loadAsync('./characters/' + file);
-        const bounds = new T.Box3().setFromObject(g.scene);
-        return { scene: g.scene, clips: g.animations, scale: 2.25 / (bounds.max.y - bounds.min.y) };
-      }),
-    );
+    this.models = await Promise.all(manifest.map((file) => Promise.all(['lod/', ''].map(async (folder) => {
+      const { scene, animations } = await loader.loadAsync('./characters/' + folder + file);
+      const bounds = new T.Box3().setFromObject(scene);
+      const clips = Object.fromEntries(animations.map((clip) => [clip.name, clip]));
+      return { scene, clips, scale: 2.25 / (bounds.max.y - bounds.min.y) };
+    }))));
   }
   reset(b) {
     this.b = b;
     this.floor = 0;
+    this.hazardKey = null;
     this.helicopterProgress = 0;
     this.clearActors();
     this.clearOverlay();
@@ -1036,7 +1067,7 @@ export class Scenery {
       if (group) disposeGroup(group);
     this.stack = new T.Group();
     this.main.scene.add(this.stack);
-    const underground = b.map === 1;
+    const underground = b.bunker;
     this.controls.maxPolarAngle = underground ? 0.65 : Math.PI * 0.465;
     this.main.scene.fog = underground ? new T.Fog('#e1b888', 295, 435) : new T.Fog('#394759', 186, 292);
     const site = underground ? desert(b) : surroundings(b);
@@ -1068,10 +1099,10 @@ export class Scenery {
     this.roofHelicopter = null;
     this.levels = Array.from({ length: b.floors }, (_, f) => {
       const deck = floorModel(b, f),
-        shell = f === this.roofFloor || underground ? new T.Group() : b.map === 2 ? tower(b, f) : hospitalFacade(b, f);
+        shell = f === this.roofFloor || underground ? new T.Group() : b.tower ? tower(b, f) : hospitalFacade(b, f);
       deck.position.y = b.levels[f].height;
       this.stack.add(deck);
-      if (b.map === 2) this.exterior.add(shell);
+      if (b.tower) this.exterior.add(shell);
       else {
         shell.position.y = deck.position.y;
         this.stack.add(shell);
@@ -1093,7 +1124,7 @@ export class Scenery {
     if (this.terrain) positionBunkerSection(this.terrain, this.b, floor);
     // Приводим оболочку к локальным осям выбранной плиты. Координаты
     // лестниц, маршрутов и агентов остаются в системе отсчёта этажа.
-    this.exterior.rotation.y = this.b.map === 2 ? -level * twist : 0;
+    this.exterior.rotation.y = this.b.tower ? -level * twist : 0;
     this.levels.forEach(({ deck, shell }, f) => {
       deck.visible = f === level;
       shell.visible = f < level;
@@ -1155,6 +1186,7 @@ export class Scenery {
     this.controls.update();
   }
   setPlaybackResolution(fast) {
+    this.fast = fast;
     const { renderer } = this.main;
     const ratio = Math.min(window.devicePixelRatio, fast ? 1.25 : maxPixelRatio);
     if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
@@ -1172,13 +1204,18 @@ export class Scenery {
     this.sideVisible = preview.clientWidth > 0 && preview.clientHeight > 0;
     if (this.sideVisible) fit(this.side, 9.4, this.b.floors * 1.35 + 4.3);
   }
-  releaseActor(a) {
-    a.mixer?.stopAllAction();
-    a.mixer?.uncacheRoot(a.root);
-    a.root.removeFromParent();
-    a.root.traverse((n) => {
+  releaseActorModel(a) {
+    a.mixer.stopAllAction();
+    a.mixer.uncacheRoot(a.root);
+    const model = a.root.children[0];
+    model.traverse((n) => {
       if (n.isSkinnedMesh) n.skeleton.dispose();
     });
+    model.removeFromParent();
+  }
+  releaseActor(a) {
+    this.releaseActorModel(a);
+    a.root.removeFromParent();
   }
   clearActors() {
     for (const a of this.actors.values()) this.releaseActor(a);
@@ -1244,24 +1281,56 @@ export class Scenery {
     for (let i = 0; i < 24; ++i) geometry.push(...edge(i), ...edge(i + 1));
     this.highlight.add(lines(geometry, 0x7dbad3, 0.6));
   }
-  addHazardLayers(parts, snapshot) {
+  updateHazards(snapshot) {
+    if (this.fireSnapshot !== snapshot) {
+      const burning = new Map();
+      for (const at of snapshot.hazards) {
+        if (at[3] !== 2) continue;
+        const index = this.cellIndex(at);
+        burning.set(index, this.fireStarted?.get(index) ?? snapshot.tick);
+      }
+      this.fireStarted = burning;
+      this.fireSnapshot = snapshot;
+      fireTick.value = snapshot.tick;
+    }
+    const hazards = snapshot.hazards.filter((at) => this.onCut(at));
+    const dark = snapshot.dark[this.floor];
+    const key = [this.floor, dark, hazards.join(';')].join('/');
+    if (key === this.hazardKey) return;
+    this.hazardKey = key;
+    if (this.hazardLayer) disposeGroup(this.hazardLayer);
+    const parts = new Parts();
+    const ignitions = [];
     const boards = this.levels[this.floor].exitBoards;
     for (const faces of boards.values())
-      for (const face of faces) face.material = snapshot.dark[this.floor] ? unlitBoard : face.userData.lit;
-    for (const [x, z, floor, type, smoke, exitBoardOff] of snapshot.hazards) {
-      const at = [x, z, floor];
-      if (!this.onCut(at)) continue;
+      for (const face of faces) face.material = dark ? unlitBoard : face.userData.lit;
+    for (const at of hazards) {
+      const [x, z, , type, smoke, exitBoardOff] = at;
       const y = this.surface(at);
       if (exitBoardOff)
         for (const face of boards.get(this.cellIndex(at)) || []) face.material = unlitBoard;
       if (type === 1) parts.part(x, y + 0.8, z, 1, 1.6, 0.42, '#ba6149');
-      if (type === 2) parts.part(x, y + 0.89, z, 0.65, 1.55, 0.65, '#f78835', ball);
+      if (type === 2) {
+        parts.part(x, y, z, 1, 0.84 + ((x + 2 * z) % 5) * 0.1, 1, flameMaterial, flame);
+        ignitions.push(this.fireStarted.get(this.cellIndex(at)));
+        parts.part(x, y + 0.05, z, 0.77, 0.09, 0.77, '#e95c24', ball, 0.34);
+      }
       if (type === 4) parts.part(x, y + 0.38, z, 0.83, 0.76, 0.83, '#9a6249');
       if (type === 5) parts.part(x, y + 0.07, z, 0.94, 0.1, 0.94, '#d65562', cube, 0.52);
-      if (smoke)
-        parts.part(x + 0.13, y + 1.1 + smoke * 0.24, z, 0.38 + smoke * 0.21, 0.55 + smoke * 0.22,
-          0.44 + smoke * 0.2, '#69747d', ball, [0.2, 0.35, 0.55][smoke - 1]);
+      const plume = Math.max(smoke, type === 2 ? 1 : 0);
+      if (plume)
+        parts.part(x + 0.19, y + (type === 2 ? 3.15 : 1.3) + plume * 0.22, z - 0.16,
+          0.63 + plume * 0.25, 0.66 + plume * 0.31, 0.63 + plume * 0.24, '#505760', ball,
+          [0.20, 0.32, 0.45][plume - 1]);
     }
+    this.hazardLayer = parts.finish(false);
+    const flames = this.hazardLayer.children.find((mesh) => mesh.material === flameMaterial);
+    if (flames) {
+      flames.geometry = flame.clone();
+      flames.geometry.setAttribute('ignitionTick', new T.InstancedBufferAttribute(new Float32Array(ignitions), 1));
+      flames.userData.ownGeometry = true;
+    }
+    this.main.scene.add(this.hazardLayer);
   }
   addDensity(parts, snapshot) {
     const bins = new Map();
@@ -1295,74 +1364,70 @@ export class Scenery {
     if (floor.graph) floor.graph.visible = flags.graph;
     this.main.renderer.toneMappingExposure = snapshot.dark[this.floor] ? 0.34 : 1.16;
     const parts = new Parts();
-    this.addHazardLayers(parts, snapshot);
+    this.updateHazards(snapshot);
     if (detail) this.addAgentLayers(parts, detail, flags);
     if (flags.density) this.addDensity(parts, snapshot);
     if (telemetry) this.addTelemetry(parts, flags, telemetry);
-    if (parts.items.size) this.highlight.add(parts.finish());
+    if (parts.items.size) this.highlight.add(parts.finish(false));
   }
-  createActor(id, model, detailed, x, z) {
-    const source = this.models[model],
-      root = detailed ? clone(source.scene) : new T.Group();
+  createActor(id, model) {
+    const root = new T.Group();
     root.userData.agent = id;
-    const mixer = detailed ? new T.AnimationMixer(root) : null;
-    const actor = { root, mixer, detailed, actions: {}, dest: new T.Vector3(), start: new T.Vector3() };
-    if (detailed) {
-      root.scale.setScalar(source.scale);
-      root.traverse((o) => {
-        if (o.isMesh) o.castShadow = true;
-      });
-      for (const clip of source.clips) actor.actions[clip.name] = mixer.clipAction(clip);
-    } else {
-      const body = new T.Mesh(tube, material(['#5f7596', '#7b6e89', '#88a1a0', '#849493'][model % 4]));
-      body.position.y = 0.79;
-      body.scale.set(0.32, 1.45, 0.29);
-      const head = new T.Mesh(ball, material('#b59579'));
-      head.position.y = 1.72;
-      head.scale.setScalar(0.32);
-      root.add(body, head);
-    }
+    const actor = { root, model, mixer: new T.AnimationMixer(root), dest: new T.Vector3(), start: new T.Vector3() };
+    this.setActorModel(actor, this.detailed);
     this.actors.set(id, actor);
     this.main.scene.add(root);
-    root.position.set(x, 0, z);
     return actor;
   }
-  animateActor(actor, state, moving, speed, alarm) {
-    if (!actor.mixer) return;
-    const name =
-      state === 5 ? 'RecieveHit' : moving ? (alarm ? 'Run' : 'Walk') : state === 1 ? 'SitDown' : 'Idle';
-    if (actor.name !== name) {
-      actor.actions[actor.name]?.fadeOut(0.12);
-      const action = actor.actions[name];
-      action.reset().fadeIn(0.12).play();
-      if (name === 'SitDown') {
-        action.setLoop(T.LoopOnce, 1);
-        action.clampWhenFinished = true;
-      }
-      actor.name = name;
+  setActorModel(actor, detailed) {
+    const previous = actor.action;
+    const clip = previous?.getClip();
+    const phase = clip ? previous.time / clip.duration : 0;
+    if (actor.clips) this.releaseActorModel(actor);
+    const source = this.models[actor.model][Number(detailed)];
+    const model = clone(source.scene);
+    model.scale.setScalar(source.scale);
+    if (detailed) {
+      model.traverse((o) => {
+        if (o.isMesh) o.castShadow = true;
+      });
     }
-    actor.mixer.timeScale = moving ? speed / 125 : 1;
+    actor.root.add(model);
+    actor.clips = source.clips;
+    actor.action = null;
+    if (clip) this.playActorAction(actor, clip.name, phase);
   }
-  updateActors(snapshot, teleport, fast) {
+  playActorAction(actor, name, phase = 0) {
+    const previous = actor.action;
+    const clip = actor.clips[name];
+    if (previous?.getClip() === clip) return;
+    const action = actor.mixer.clipAction(clip).reset();
+    if (previous) {
+      previous.fadeOut(0.12);
+      action.fadeIn(0.12);
+    }
+    if (name === 'SitDown') {
+      action.setLoop(T.LoopOnce, 1);
+      action.clampWhenFinished = true;
+    }
+    action.time = phase * clip.duration;
+    action.play();
+    actor.action = action;
+  }
+  updateActors(snapshot, teleport) {
     const visible = new Set();
     for (const [id, x, z, elevation, heading, state, model, speed, moving, lowerFloor, upperFloor] of snapshot.people) {
       if (this.floor !== lowerFloor && this.floor !== upperFloor) continue;
       visible.add(id);
-      const center = this.controls.target;
-      const detailed =
-        snapshot.total <= (fast ? 20 : 200) || (this.main.camera.zoom > 1.3 && Math.hypot(x - center.x, z - center.z) < 8);
-      let actor = this.actors.get(id);
-      const previousPose = teleport ? null : actor?.dest;
-      if (actor && actor.detailed !== detailed) {
-        this.releaseActor(actor);
-        actor = null;
-      }
-      actor ??= this.createActor(id, model, detailed, x, z);
-      if (previousPose) actor.start.copy(previousPose);
+      const existing = this.actors.get(id);
+      const actor = existing ?? this.createActor(id, model);
+      if (existing && !teleport) actor.start.copy(actor.dest);
       actor.dest.set(x, elevation - this.b.levels[this.floor].height, z);
-      if (!previousPose) actor.start.copy(actor.dest);
+      if (!existing || teleport) actor.start.copy(actor.dest);
       actor.root.rotation.y = [Math.PI / 2, 0, -Math.PI / 2, Math.PI][heading];
-      this.animateActor(actor, state, moving, speed, snapshot.alarm);
+      const name = state === 5 ? 'RecieveHit' : moving ? (snapshot.alarm ? 'Run' : 'Walk') : state === 1 ? 'SitDown' : 'Idle';
+      this.playActorAction(actor, name);
+      actor.mixer.timeScale = moving ? speed / 125 : 1;
     }
     for (const [id, a] of this.actors)
       if (!visible.has(id)) {
@@ -1370,6 +1435,20 @@ export class Scenery {
         this.actors.delete(id);
       }
     this.updateHelicopter(snapshot.helicopter);
+  }
+  updateActorDetail(dt) {
+    this.frameTime = dt ? T.MathUtils.lerp(this.frameTime, Math.min(dt, 0.1), 0.08) : 1 / 60;
+    if (!dt) this.simplifyFor = 0;
+    else if (this.frameTime > 1 / 32) this.simplifyFor = 3;
+    else if (this.frameTime < 1 / 45) this.simplifyFor = Math.max(0, this.simplifyFor - dt);
+    const { camera, renderer } = this.main;
+    const height = 2.25 * renderer.getSize(rendererSize).y * camera.zoom / (camera.top - camera.bottom);
+    const near = height >= (this.fast ? 62 : 34) - (this.detailed ? 6 : 0);
+    const crowded = this.actors.size > (this.detailed ? 48 : 40);
+    const detailed = near && !crowded && !this.simplifyFor;
+    if (detailed === this.detailed) return;
+    this.detailed = detailed;
+    for (const actor of this.actors.values()) this.setActorModel(actor, detailed);
   }
   updateHelicopter(landed) {
     if (landed || this.helicopterProgress > 0) this.redrawSide = true;
@@ -1386,13 +1465,15 @@ export class Scenery {
       this.chopper.position.y += this.chopper.scale.y * 0.115 + altitude * 1.8;
     }
   }
-  draw(alpha, delta) {
+  draw(alpha, delta, dt = 0) {
     this.controls.update();
     if (!delta && !this.redraw && !(this.sideVisible && this.redrawSide)) return;
     this.redraw = false;
+    this.updateActorDetail(dt);
+    animationTime.value += delta;
     for (const a of this.actors.values()) {
       a.root.position.lerpVectors(a.start, a.dest, alpha);
-      a.mixer?.update(delta);
+      a.mixer.update(delta);
     }
     if (this.roofHelicopter?.visible) this.roofHelicopter.userData.rotor.rotation.y += delta * 22;
     if (this.chopper?.visible) this.chopper.userData.rotor.rotation.y += delta * 22;

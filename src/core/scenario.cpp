@@ -30,17 +30,12 @@ Result<Scenario> Scenario::assemble(const Building& b, Config c, const DynamicAr
     // События выбираются до перестановки мест, независимо от размера группы.
     if (auto s = scenario.generateEvents(places); !s) return std::unexpected(s.error());
     if (auto s = scenario.generatePopulation(places); !s) return std::unexpected(s.error());
-    if (auto s = scenario.prepareArrivals(); !s) return std::unexpected(s.error());
     for (int i = 0; i < manual.GetSize(); ++i)
         if (auto s = scenario.script.add(b, 0, manual[i]); !s) return std::unexpected(s.error());
     return scenario;
 }
 
 Status Scenario::prepareArrivals() {
-    bool hasVisitors = false;
-    for (int i = 0; i < roster.GetSize(); ++i)
-        hasVisitors |= roster[i].traits.familiarity == Familiarity::Visitor;
-    if (!hasVisitors) return {};
     auto arrivals = PrepareBfs(building.graph().VertexCount());
     if (!arrivals) return std::unexpected(arrivals.error());
     int entrances = 0;
@@ -56,13 +51,9 @@ Status Scenario::prepareArrivals() {
 }
 
 Status Scenario::recallArrival(Agent& agent) const {
-    if (agent.traits.familiarity != Familiarity::Visitor || arrivalRoutes.IsEmpty()) return {};
-    const auto roll = deterministicRoll(config.seed ^ 0x3d7ab91u, 0, int(agent.id));
-    auto atEntrance = [&](VertexId v) { return building.cell(building.point(v)).exitBoard; };
-    // Воспоминание — непрерывный фрагмент фактически пройденного пути.
-    // Бюджет зависит от человека и воспроизводится при том же seed.
-    constexpr int minRememberedSteps = 18, extraRememberedSteps = 70;
-    const int steps = minRememberedSteps + int((roll >> 8) % extraRememberedSteps);
+    const int steps = agent.traits.rememberedSteps;
+    if (!steps || arrivalRoutes.IsEmpty()) return {};
+    auto atEntrance = [&](VertexId v) { return building.cell(v).exitBoard; };
     auto cursor = agent.motion.at;
     int knownLevels = 0;
     for (int i = 0; i < steps && !atEntrance(cursor); ++i) {
@@ -88,26 +79,13 @@ Status Scenario::generateEvents(const DynamicArray<VertexId>& places) {
     if (auto result = script.add(building, 0, {config.alarmTick, EventType::Alarm, {}}); !result) return result;
     if (!config.hazards || !config.incidents.probability) return {};
 
-    struct IncidentType { EventType start, recovery; };
-    const IncidentType types[]{
-        {EventType::Ignite, EventType::Ignite},
-        {EventType::DarkenFloor, EventType::LightFloor},
-        {EventType::Block, EventType::Unblock},
-        {EventType::Smoke, EventType::Smoke},
-        {EventType::RestrictZone, EventType::RestrictZone},
-        {EventType::CloseStairs, EventType::OpenStairs},
-        {EventType::AddObstacle, EventType::RemoveObstacle},
-        {EventType::DisableExitBoard, EventType::EnableExitBoard},
-        {EventType::CloseExit, EventType::OpenExit},
-    };
-    constexpr int typeCount = sizeof(types) / sizeof(types[0]);
-    constexpr int extraFireChoices = 4;
+    constexpr int typeCount = std::size(incidents);
     DynamicArray<VertexId> targets[typeCount];
     for (int i = 0; i < building.graph().VertexCount(); ++i) {
         const VertexId vertex(i);
-        const auto& cell = building.cell(building.point(vertex));
-        for (int type : {2, 5, 7, 8})
-            if (validateTarget(types[type].start, cell))
+        const auto& cell = building.cell(vertex);
+        for (int type = 0; type < typeCount; ++type)
+            if (incidents[type].accepts && incidents[type].accepts(cell))
                 if (auto added = targets[type].Append(vertex); !added) return added;
     }
 
@@ -117,22 +95,20 @@ Status Scenario::generateEvents(const DynamicArray<VertexId>& places) {
     for (int tick = config.alarmTick + settings.interval / 4; tick < config.limit; tick += settings.interval) {
         auto roll = rng.Index(100);
         if (!roll) return std::unexpected(roll.error());
-        if (*roll >= settings.probability) continue;
-        auto choice = rng.Index(typeCount + extraFireChoices);
-        if (!choice) return std::unexpected(choice.error());
-        const int type = firstIncident || *choice >= typeCount ? 0 : *choice;
+        if (!firstIncident && *roll >= settings.probability) continue;
+        const int choice = int((rng.Next() >> 16) % (typeCount - 1));
+        const int type = firstIncident ? 0 : choice + 1;
         firstIncident = false;
-        const bool usesDedicatedTargets = type == 2 || type == 5 || type == 7 || type == 8;
-        const auto& eligible = usesDedicatedTargets ? targets[type] : places;
+        const auto& incident = incidents[type];
+        const auto& eligible = incident.accepts ? targets[type] : places;
         if (eligible.IsEmpty()) continue;
         auto target = rng.Index(eligible.GetSize());
         if (!target) return std::unexpected(target.error());
-        const auto incident = types[type];
         const int duration = settings.interval / 2 + settings.scale * 20;
         Event event{tick, incident.start, eligible[*target], uint8_t(settings.scale),
                     uint8_t(settings.intensity), duration};
         if (auto result = script.add(building, 0, event); !result) return result;
-        if (incident.recovery != incident.start) {
+        if (incident.timed) {
             event.tick += duration;
             event.type = incident.recovery;
             if (auto result = script.add(building, 0, event); !result) return result;
@@ -152,40 +128,48 @@ static int sample(GraphRandom& rng, Distribution profile) {
     }
 }
 
-static void sampleTraits(Traits& traits, GraphRandom& roster, const Config& cfg, int id) {
+static Traits sampleTraits(GraphRandom& rng, const Config& cfg, int id) {
+    Traits traits;
+    const auto& profiles = *cfg.profiles;
+    int group = int((rng.Next() >> 8) % 100);
+    while (group >= profiles[traits.profile].share) {
+        group -= profiles[traits.profile].share;
+        ++traits.profile;
+    }
+    const auto& profile = profiles[traits.profile];
+    traits.knowsPlan = profile.knowsPlan;
+    const auto roll = deterministicRoll(cfg.seed ^ 0x3d7ab91u, 0, id);
+    traits.rememberedSteps = profile.minSteps + (roll >> 8) % (1u + profile.maxSteps - profile.minSteps);
+
     // Фиксированный расход основной последовательности сохраняет спавны и роли.
-    GraphRandom walking(deterministicRoll(roster.Next(), 1, id));
-    GraphRandom sight(deterministicRoll(roster.Next(), 2, id));
-    GraphRandom reading(deterministicRoll(roster.Next(), 3, id));
-    traits.speed = sample(walking, walkingSpeed) * cfg.speedPercent / 100;
+    GraphRandom walking(deterministicRoll(rng.Next(), 1, id));
+    GraphRandom sight(deterministicRoll(rng.Next(), 2, id));
+    GraphRandom reading(deterministicRoll(rng.Next(), 3, id));
+    const int speed = sample(walking, walkingSpeed) * cfg.speedPercent / 100;
+    traits.speed = std::max(1, speed * profile.pace / 100);
     traits.radius = std::clamp((sample(sight, viewDistance) * cfg.vision + viewDistance.mean / 2) / viewDistance.mean,
                                1, maximumVision);
     traits.angle = std::clamp(sample(sight, viewAngle) + cfg.fov - viewAngle.mean, 45, 360);
     traits.recognition = sample(reading, recognitionPercent);
+    traits.selfishness = int((rng.Next() >> 8) % 100) < cfg.selfish ? 75 + int(rng.Next() % 26) : int(rng.Next() % 50);
+    const int costume = profile.uniform ? archetypes[int(cfg.map)].uniform : 0;
+    traits.model = costume + int(rng.Next() >> 31);
+    return traits;
 }
 
 Status Scenario::generatePopulation(DynamicArray<VertexId>& places) {
     if (auto s = roster.Resize(config.people); !s) return s;
     GraphRandom rng(config.seed ^ 0xba9ea3u);
+    bool needsArrivals = false;
     for (int i = 0; i < config.people; ++i) {
         auto slot = rng.Index(places.GetSize() - i);
-        if (!slot)
-            return std::unexpected(slot.error());
+        if (!slot) return std::unexpected(slot.error());
         Swap(places[i], places[i + *slot]);
-        auto& a = roster[i];
-        a.at = places[i];
-        a.heading = int(rng.Next() >> 30);
-        int group = int((rng.Next() >> 8) % 100);
-        a.traits.familiarity = group < config.employees                     ? Familiarity::Employee
-                               : group < config.employees + config.visitors ? Familiarity::Visitor
-                                                                            : Familiarity::Stranger;
-        sampleTraits(a.traits, rng, config, i);
-        a.traits.selfishness =
-            int((rng.Next() >> 8) % 100) < config.selfish ? 75 + int(rng.Next() % 26) : int(rng.Next() % 50);
-        int costume = a.traits.familiarity == Familiarity::Employee ? 2 + 2 * int(config.map) : 0;
-        a.traits.model = costume + int(rng.Next() >> 31);
+        const int heading = int(rng.Next() >> 30);
+        roster[i] = {places[i], heading, sampleTraits(rng, config, i)};
+        needsArrivals |= roster[i].traits.rememberedSteps > 0;
     }
-    return {};
+    return needsArrivals ? prepareArrivals() : Status{};
 }
 
 Scenario::Scenario(const Building& b, Config c) : building(b), config(c) {}

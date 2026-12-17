@@ -2,11 +2,11 @@
 #include "core/cognition.hpp"
 #include <optional>
 
-enum class Familiarity { Employee, Visitor, Stranger };
 enum class State { Idle, Sitting, Exploring, Following, Waiting, Stumble, AtPad, Evacuated };
 enum class Reason { Routine, ExitRoute, LocalStep, Explore, Scan, Conflict, Push, Boarded, Return, Door, Stairs, Wait, Reaction, WaitForFlight, ScanComplete, Landmark, ApproachExit };
 struct Traits {
-    Familiarity familiarity{};
+    int profile{}, rememberedSteps{};
+    bool knowsPlan{true};
     int speed{}, selfishness{}, model{}, radius{}, angle{};
     int recognition{recognitionPercent.mean};
 }; // см/с, проценты
@@ -21,6 +21,7 @@ struct MotionState {
     int gaze{-1}, stairDirection{};
     VertexId stairEntry{-1};
     std::optional<Transit> transit;
+    bool canUseExit(const Memory& cell, int tick) const;
 };
 class NavigationState {
     Path route;

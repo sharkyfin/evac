@@ -3,7 +3,6 @@
 #include <chrono>
 #include <iostream>
 #include <string_view>
-#include <vector>
 
 using Clock = std::chrono::steady_clock;
 static double elapsed(Clock::time_point start) {
@@ -52,7 +51,7 @@ static Status fixedStudy(Strategy strategy) {
                     cfg.limit = 2000;
                     cfg.alarmTick = 50;
                     cfg.hazards = hazards;
-                    cfg.employees = cfg.visitors = mixed ? 35 : 0;
+                    if (!mixed) cfg.profiles = standardMix(0, 0);
                     cfg.profileSearch = true;
                     for (int variant = 0; variant < 2; ++variant) {
                         auto tested = cfg;
@@ -134,17 +133,17 @@ static Status measureLatency(const Scenario& scenario, double preparation) {
     const auto& cfg = scenario.settings();
     auto sim = Simulation::create(scenario);
     if (!sim) return std::unexpected(sim.error());
-    std::vector<double> timings;
-    timings.reserve(cfg.limit);
+    DynamicArray<double> timings;
+    if (auto sized = timings.Resize(cfg.limit); !sized) return sized;
     for (int t = 0; t < cfg.limit; ++t) {
         const auto start = Clock::now();
         if (auto stepped = sim->step(); !stepped) return stepped;
-        timings.push_back(elapsed(start));
+        timings[t] = elapsed(start);
     }
-    std::sort(timings.begin(), timings.end());
+    timings.Sort(Less<double>{});
     const auto m = measure(*sim);
     std::cout << cfg.people << ',' << cfg.vision << ',' << sim->tick() << ',' << preparation << ','
-              << timings[timings.size() / 2] << ',' << timings[95 * timings.size() / 100] << ',' << m.sightChecks
+              << timings[cfg.limit / 2] << ',' << timings[95 * cfg.limit / 100] << ',' << m.sightChecks
               << ',' << m.memoryPages << ',' << sim->counters().searchMs << '\n';
     return {};
 }
@@ -177,14 +176,8 @@ static Status study(std::string_view mode, Strategy strategy) {
     return Fail(ErrorCode::InvalidArgument, "Укажите fixed, topology или latency.");
 }
 
-int main(int argc, char** argv) {
-    auto strategy = readStudyStrategy(argc, argv);
-    if (!strategy) {
-        std::cerr << strategy.error().message << '\n';
-        return 1;
-    }
-    auto result = study(argc == 2 ? std::string_view(argv[1]) : std::string_view{}, *strategy);
-    if (result && std::cout.flush()) return 0;
-    if (!result) std::cerr << result.error().message << '\n';
-    return 1;
+static int command(int argc, char** argv, Strategy strategy) {
+    return reportResult(study(argc == 2 ? std::string_view(argv[1]) : std::string_view{}, strategy));
 }
+
+int main(int argc, char** argv) { return runStudy(argc, argv, command); }

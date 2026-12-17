@@ -2,71 +2,43 @@ import './style.css';
 import { Scenery } from './scenery.js';
 import { FloorRole, floorLabel } from './levels.js';
 const $ = (id) => document.getElementById(id);
-const room = ['Палатное отделение', 'Технический уровень', 'Офисный уровень'];
-const states = [
-  'Отдых',
-  'Сидит',
-  'Исследует',
-  'Следует к цели',
-  'Ожидает',
-  'Вытеснение',
-  'На площадке',
-  'Эвакуирован',
-];
+const states = ['Отдых', 'Сидит', 'Исследует', 'Следует к цели', 'Ожидает', 'Вытеснение', 'На площадке', 'Эвакуирован'];
 const reasons = [
-  'Обычная жизнь',
-  'Маршрут к выходу',
-  'Локальный шаг',
-  'Граница наблюдения',
-  'Осмотр',
-  'Конфликт',
-  'Толчок',
-  'Посадка',
-  'Возврат по памяти',
-  'Выход из комнаты',
-  'Лестничный переход',
-  'Ожидание доступного пути',
-  'Реакция на тревогу',
-  'Ожидание рейса',
-  'Осмотр завершён',
-  'Подход к ориентиру',
-  'Ищет проход к видимому выходу',
+  'Обычная жизнь', 'Маршрут к выходу', 'Локальный шаг', 'Граница наблюдения', 'Осмотр', 'Конфликт', 'Толчок',
+  'Посадка', 'Возврат по памяти', 'Выход из комнаты', 'Лестничный переход', 'Ожидание доступного пути',
+  'Реакция на тревогу', 'Ожидание рейса', 'Осмотр завершён', 'Подход к ориентиру', 'Ищет проход к видимому выходу',
 ];
-const flags = {
-  graph: false, sight: false, cone: false, memory: false, path: false, history: false, search: false,
-  density: false, heat: false, visits: false, exitFlow: false,
-};
+const flags = {};
 const agentLayers = ['sight', 'cone', 'memory', 'path', 'history', 'search'];
 const telemetryLayers = ['heat', 'visits', 'exitFlow'];
-const incidentFields = [
-  ['incidentProbability', 'Вероятность за интервал, %', 85, 0, 100],
-  ['incidentInterval', 'Интервал, такты', 160, 40, 36000],
-  ['incidentIntensity', 'Интенсивность дыма', 2, 1, 3],
-  ['incidentScale', 'Масштаб зоны и волн', 3, 1, 5],
-];
-const fields = [
-  ['seed', 'Seed', 42, 0, 2147483647],
-  ['people', 'Люди', 200, 1, 2147483647],
-  ['employees', 'Сотрудники, %', 35, 0, 100],
-  ['visitors', 'Посетители, %', 35, 0, 100],
-  ['selfish', 'Доля эгоистов, %', 30, 0, 100],
-  ['limit', 'Лимит, такты по 0,1 с', 6000, 1, 36000],
-  ['capacity', 'Мест в вертолёте', 8, 1, 2147483647],
-  ['speedPercent', 'Темп ходьбы, %', 100, 50, 150],
-];
-function createFields({ vision, fov, maximumVision, strategies, strategy }) {
-  for (const { key, label } of strategies) $('strategy').add(new Option(label, key));
-  $('strategy').value = strategy;
-  fields.push(['vision', 'Базовая дальность, м', vision, 1, maximumVision],
-              ['fov', 'Базовый угол, °', fov, 45, 360]);
-  for (const [id, title, value, min, max] of [...fields, ...incidentFields]) {
-    const label = document.createElement('label'),
-      input = document.createElement('input');
-    label.textContent = title;
-    Object.assign(input, { id, type: 'number', min, max, value, required: true });
-    label.append(input);
-    (id.startsWith('incident') ? $('incidentFields') : document.querySelector('.fields')).append(label);
+let settings, profileText = null;
+function field(parent, id, title, value, min, max) {
+  const label = document.createElement('label'), input = document.createElement('input');
+  label.textContent = title;
+  Object.assign(input, { id, type: 'number', min, max, value, required: true });
+  label.append(input);
+  $(parent).append(label);
+}
+function showProfiles(text) {
+  const profiles = unwrap(engine.profileOptions(text));
+  $('profileFields').replaceChildren();
+  profiles.forEach(([name, share], i) => field('profileFields', 'share-' + i, name + ', %', share, 0, 100));
+  $('defaultProfiles').hidden = text === null;
+  document.querySelector('.formerror').textContent = '';
+  profileText = text;
+}
+function createFields() {
+  settings = engine.viewSettings();
+  settings.maps.forEach(([label], id) => $('map').add(new Option(label, id)));
+  $('map').value = settings.map;
+  for (const [key, label] of settings.strategies) $('strategy').add(new Option(label, key));
+  $('strategy').value = settings.strategy;
+  for (const [id, label] of settings.actions) {
+    $('eventType').add(new Option(label, id));
+    settings.labels[id] = label;
   }
+  for (const args of settings.fields) field(args[0].startsWith('incident-') ? 'incidentFields' : 'parameters', ...args);
+  showProfiles(null);
 }
 const read = (id) => Number($(id).value);
 let engine,
@@ -115,12 +87,14 @@ function switchFloor(f) {
   $('roomTitle').textContent = {
     [FloorRole.Entrance]: 'Входная будка',
     [FloorRole.Roof]: 'Вертолётная площадка',
-  }[b.levels[level].role] ?? room[b.map];
+  }[b.levels[level].role] ?? b.levelLabel;
   refreshView(true);
 }
 function readSettings() {
   return {
-    ...Object.fromEntries([...fields, ...incidentFields].map(([id]) => [id, read(id)])),
+    ...Object.fromEntries(settings.fields.map(([id]) => [id, read(id)])),
+    profileText,
+    shares: Array.from($('profileFields').querySelectorAll('input'), (node) => node.valueAsNumber),
     hazards: $('hazards').checked,
     strategy: $('strategy').value,
   };
@@ -129,32 +103,13 @@ function resetSimulation(cfg) {
   const selectedMap = read('map');
   const changeMap = !b || b.map !== selectedMap;
   const changeGeometry = changeMap || b.seed !== cfg.seed;
-  unwrap(
-    engine.reset(
-      selectedMap,
-      cfg.people,
-      cfg.seed,
-      cfg.employees,
-      cfg.visitors,
-      cfg.selfish,
-      cfg.vision,
-      cfg.fov,
-      cfg.hazards,
-      cfg.limit,
-      cfg.capacity,
-      cfg.speedPercent,
-      cfg.incidentProbability,
-      cfg.incidentInterval,
-      cfg.incidentIntensity,
-      cfg.incidentScale,
-      cfg.strategy,
-    ),
-  );
+  unwrap(engine.reset({ ...cfg, map: selectedMap }));
   selected = detail = null;
   layerCache = null;
   activeConfig = { ...cfg };
   if (changeGeometry) {
     b = unwrap(engine.geometry());
+    b.portals = new Set(b.portals);
     scene.reset(b);
 
     const floors = $('floors');
@@ -169,7 +124,7 @@ function resetSimulation(cfg) {
       floors.append(button);
     }
     $('mapSize').textContent = b.width + ' × ' + b.height;
-    $('layoutInfo').textContent = `Seed ${b.seed} · помещений ${b.rooms.length} · лестниц ${b.wells.length} · предметов ${b.fixtures.length}`;
+    $('layoutInfo').textContent = `Seed ${b.seed} · помещений ${b.roomCount} · лестниц ${b.wells.length} · предметов ${b.fixtures.length}`;
   } else scene.clearActors();
   setPlaying(false);
   $('error').hidden = true;
@@ -177,7 +132,7 @@ function resetSimulation(cfg) {
   series = [];
   if (changeMap) {
     const entrance = b.levels.findIndex(({ role }) => role === FloorRole.Entrance);
-    level = entrance >= 0 ? entrance : b.map === 2 ? 4 : 0;
+    level = entrance >= 0 ? entrance : b.tower ? Math.floor(b.floors / 2) : 0;
   }
   switchFloor(level);
 }
@@ -211,6 +166,11 @@ function drawPersonalMap(ctx, agent) {
     ctx.fillRect(x, y, 1, 1);
   }
 }
+const tileColors = [
+  '#525c68', '#a7a4b3', '#9daab3', '#8a8177', '#9aaea8', '#928c7a', '#738979', '#ab9b88',
+  '#9399d2', '#a5e79a', '#ccaf61', null, '#b49477', '#ae9779', '#829099', '#303b47',
+  '#d2b778', null, '#677985', '#72918b', '#677e77', '#7c9091',
+];
 function drawFloorMap(s) {
   const [ctx, w, h] = clearCanvas($('mini')),
     { left, top, right, bottom } = b.levels[level],
@@ -225,34 +185,10 @@ function drawFloorMap(s) {
     ctx.restore();
     return;
   }
-  const colors = [
-    '#525c68',
-    '#a7a4b3',
-    '#9daab3',
-    '#8a8177',
-    '#9aaea8',
-    '#928c7a',
-    '#738979',
-    '#ab9b88',
-    '#9399d2',
-    '#a5e79a',
-    '#ccaf61',
-    '#bedda3',
-    '#b49477',
-    '#ae9779',
-    '#829099',
-    '#303b47',
-    '#d2b778',
-    null,
-    '#677985',
-    '#72918b',
-    '#677e77',
-    '#7c9091',
-  ];
   for (let i = 0; i < b.width * b.height; i++) {
     const tile = b.tiles[level * b.width * b.height + i];
-    if (tile === 17) continue;
-    ctx.fillStyle = colors[tile];
+    if (!tileColors[tile]) continue;
+    ctx.fillStyle = tileColors[tile];
     ctx.fillRect(i % b.width, (i / b.width) | 0, 1, 1);
   }
   for (const [id, x, y, , , , , , , lower, upper] of s.people)
@@ -289,13 +225,12 @@ function drawEvacuationChart() {
   });
   ctx.stroke();
 }
-const goals = ['Нет цели', 'Выход', 'Обход к выходу', 'Отход от дыма', 'Чтение знака', 'Проход через дверь',
-  'Лестница', 'Знакомый путь', 'Разведка', 'Возврат к развилке', 'Осмотр', 'Ожидание'];
+const goals = ['Нет цели', 'Выход', null, 'Отход от дыма', 'Чтение знака', 'Проход через дверь',
+  'Лестница', 'Знакомый путь', 'Разведка', null, 'Осмотр', 'Ожидание'];
 const outcomes = ['Ещё нет', 'Достигнута', 'Ветвь исчерпана', 'Временно закрыта', 'Устарела', 'Смена цели',
   'Возврат с марша', 'Вытеснение'];
 const causes = ['Начало поиска', 'Завершение плана', 'Новые сведения', 'Путь перекрыт', 'Изменение риска',
   'Очередь', 'Повтор ветви', 'Нет продвижения', null, 'Вытеснение', 'Изменение связности'];
-const branches = ['Новая', 'Исследуется', 'Исчерпана', 'Закрыта', 'Неопределённая'];
 function decisionInfo(k) {
   const row = ([kind, at, score, age, goal, gain, floor, fresh, travel, smoke, queue, stale, failure, change]) =>
     `<p>${goals[kind]} · #${at} · U ${score}<br><small>Цель ${goal} · информация ${gain} · этаж ${floor} · новизна ${fresh}<br>` +
@@ -306,7 +241,7 @@ function decisionInfo(k) {
       `${k.choices.map(row).join('')}</details>` : '<small>Оценки появятся при следующем поиске</small>';
   return `<section class="decision"><b>${goals[k.intent]}${k.target === undefined ? '' : ' · #' + k.target} · U ${k.utility}</b>` +
     `<span>${causes[k.cause]} · с такта ${k.since}<br>Последний исход · ${outcomes[k.outcome]}</span>` +
-    (k.branch === undefined ? '' : `<small>Ветвь · ${branches[k.branch]} · попыток ${k.attempts} · новых фактов ${k.gained}</small>`) +
+    (k.attempts === undefined ? '' : `<small>Ветвь · попыток ${k.attempts} · новых фактов ${k.gained}</small>`) +
     `<small>Продвижение · такт ${k.progress} · повторов ${k.loops}</small>${detail}</section>`;
 }
 function inspectAgent(id, redraw = true) {
@@ -318,9 +253,8 @@ function inspectAgent(id, redraw = true) {
   const goal = k.route.length > 1 ? k.route.at(-1) : null;
   const place = ['Место не определено', 'В комнате', 'В дверном проёме', 'В коридоре', 'На пересечении',
     'В холле', 'У подъёма', 'У спуска', 'На марше'][k.place];
-  const role = ['Сотрудник', 'Посетитель', 'Незнакомец'][k.role];
   const source = ['Неизвестен', 'Прочитан', 'Выведен по переходу', 'Знакомая планировка'][k.levelSource];
-  const signs = k.readSigns.slice(-3).map((id) => {
+  const signs = Array.from(k.readSigns.slice(-3), (id) => {
     const sign = b.landmarks[id];
     return sign.kind === 0 ? (sign.street ? 'Выход на улицу' : 'Выход')
       : (sign.kind === 2 ? 'Крыша ' : 'Этаж ') + floorLabel(sign) +
@@ -328,7 +262,7 @@ function inspectAgent(id, redraw = true) {
   });
   $('agentInfo').innerHTML = [
     `<strong>Агент ${id + 1}</strong>`,
-    `${role} · ${(k.speed / 100).toFixed(2)} м/с`,
+    `<span id="agentRole"></span> · ${(k.speed / 100).toFixed(2)} м/с`,
     `Эгоизм ${k.selfish}% · ${states[k.state]}`,
     `Обзор ${k.sightRange} м · ${k.angle}°${k.dark ? " · темно" : ""}${k.smoke ? " · дым " + k.smoke + "/3" : ""}`,
     `Распознавание ×${(k.recognition / 100).toFixed(2)}`,
@@ -340,7 +274,7 @@ function inspectAgent(id, redraw = true) {
     `Видит: ${k.visible.length} · помнит на этаже: ${k.known.length}`,
     k.levelBelief === undefined ? 'Предполагаемый этаж неизвестен'
       : `Предполагаемый этаж ${floorLabel({ number: k.levelBelief })} · ${source}, уверенность ${k.levelConfidence}%`,
-    `Относительный уровень ${k.relative} · улица ${k.streetBelief ?? 1} (${k.streetBelief === undefined ? 'гипотеза' : k.streetSource === 1 ? 'прочитано' : 'по памяти'}, ${k.streetConfidence}%)`,
+    `Относительный уровень ${k.relative} · улица ${k.streetBelief ?? settings.streetPrior} (${k.streetBelief === undefined ? 'гипотеза' : k.streetSource === 1 ? 'прочитано' : 'по памяти'}, ${k.streetConfidence}%)`,
     signs.length ? `Прочитал: ${signs.join(', ')}` : '',
     `Новые сведения · такт ${k.lastFact}`,
     `Известные клетки выхода: ${k.exits} · повторных посещений: ${k.revisits}`,
@@ -351,19 +285,30 @@ function inspectAgent(id, redraw = true) {
     flags.history && k.history.length < 2 ? 'След появится после перехода в следующую клетку' : '',
     k.searchTick >= 0 ? `${k.searchKind} · ${k.searchCount} вершин, такт ${k.searchTick}` : 'Поиск ещё не записан',
   ].filter(Boolean).join('<br>');
+  $('agentRole').textContent = k.role;
   if (redraw) redrawLayers(true);
 }
 function readSnapshot() {
   const snapshot = unwrap(engine.snapshot());
-  const { people, peopleStride, tick, evacuated } = snapshot;
-  snapshot.people = Array.from({ length: people.length / peopleStride }, (_, i) =>
-    people.subarray(i * peopleStride, (i + 1) * peopleStride),
-  );
+  for (const [key, stride] of [['people', snapshot.peopleStride], ['hazards', snapshot.hazardStride]]) {
+    const data = snapshot[key];
+    snapshot[key] = Array.from({ length: data.length / stride }, (_, i) => data.subarray(i * stride, (i + 1) * stride));
+  }
+  const { tick, evacuated } = snapshot;
   if (series.at(-1)?.[0] !== tick) series.push([tick, evacuated]);
   return snapshot;
 }
 
 function updateRunStatistics(snapshot) {
+  const burningFloors = new Set();
+  for (const [, , floor, type] of snapshot.hazards)
+    if (type === 2) burningFloors.add(floor);
+  for (const button of $('floors').children) {
+    const burning = burningFloors.has(+button.value);
+    if (button.classList.contains('burning') === burning) continue;
+    if (button.classList.toggle('burning', burning)) button.title = 'На этаже пожар';
+    else button.removeAttribute('title');
+  }
   if (b.levels[level].role === FloorRole.Roof)
     $('roomTitle').textContent = snapshot.helicopter
       ? `Вертолёт на площадке · ${snapshot.capacity} мест`
@@ -375,15 +320,12 @@ function updateRunStatistics(snapshot) {
   $('status').classList.toggle('alarm', snapshot.alarm);
   $('rescued').textContent = snapshot.evacuated;
   $('of').textContent = 'из ' + snapshot.total;
-  const percent = Math.round(snapshot.fraction * 100) + '%';
+  const percent = Math.round(100 * snapshot.evacuated / snapshot.total) + '%';
   $('percent').textContent = percent;
   $('progress').style.width = percent;
-  $('moving').textContent = snapshot.moving;
-  $('stranded').textContent = snapshot.stranded;
+  for (const key of ['moving', 'waiting', 'conflicts', 'pushes']) $(key).textContent = snapshot[key];
+  $('stranded').textContent = snapshot.complete ? snapshot.total - snapshot.evacuated : 0;
   $('onFloor').textContent = snapshot.floors[level];
-  $('waiting').textContent = snapshot.waiting;
-  $('conflicts').textContent = snapshot.conflicts;
-  $('pushes').textContent = snapshot.pushes;
   $('chartUnit').textContent = 'чел. · 0–' + Math.max(10, snapshot.tick / 10).toFixed(0) + ' с';
 }
 
@@ -427,7 +369,7 @@ function refreshView(teleport = false) {
   const snapshot = readSnapshot();
   snapshotSpan = teleport ? 1 : Math.max(1, snapshot.tick - latest.tick);
   latest = snapshot;
-  scene.updateActors(snapshot, teleport, rate === 4);
+  scene.updateActors(snapshot, teleport);
   if (selected !== null && (teleport || !playing || snapshot.tick % 3 < snapshotSpan)) inspectAgent(selected, false);
   updateRunStatistics(snapshot);
   if ($('stats').open) drawEvacuationChart();
@@ -448,7 +390,7 @@ function renderFrame(now) {
       }
     }
     // Показываем положение на один такт позади последнего снимка, даже если пришла пачка тактов.
-    scene.draw(playing ? 1 - (1 - acc) / snapshotSpan : 1, playing ? dt * rate : 0);
+    scene.draw(playing ? 1 - (1 - acc) / snapshotSpan : 1, playing ? dt * rate : 0, playing ? dt : 0);
   } catch (err) {
     setPlaying(false);
     showError(err);
@@ -456,14 +398,11 @@ function renderFrame(now) {
   requestAnimationFrame(renderFrame);
 }
 function bindViewControls() {
-  $('stairs').onclick = () => {
-    scene.focusStair();
-    $('research').open = false;
-  };
-  $('fit').onclick = () => {
-    scene.frameBuilding();
-    $('research').open = false;
-  };
+  for (const [button, method] of [['stairs', 'focusStair'], ['fit', 'frameBuilding']])
+    $(button).onclick = () => {
+      scene[method]();
+      $('research').open = false;
+    };
   $('research').ontoggle = () => {
     if ($('research').open && window.innerWidth <= 1050) $('stats').open = false;
   };
@@ -505,10 +444,10 @@ function bindEventDialog() {
     const type = read('eventType'), select = $('target');
     targets = unwrap(engine.eventTargets(type, level));
     select.replaceChildren(...targets.map(([id, x, y]) => new Option(`(${x}, ${y}) · V${id}`, id)));
-    const floorWide = type === 10 || type === 11;
+    const floorWide = settings.actions[$('eventType').selectedIndex][2];
     select.disabled = floorWide;
     $('eventMap').hidden = floorWide;
-    if (!floorWide && $('eventDialog').open) drawEventMap();
+    if (!floorWide) drawEventMap();
   }
 
   $('eventMap').onclick = (event) => {
@@ -526,7 +465,6 @@ function bindEventDialog() {
     $('eventError').textContent = '';
     $('research').open = false;
     $('eventDialog').showModal();
-    if (!$('eventMap').hidden) drawEventMap();
   };
   $('eventType').onchange = fillEventTargets;
   document.querySelector('.close-event').onclick = () => $('eventDialog').close();
@@ -546,15 +484,10 @@ function bindEventDialog() {
 function bindIncidentLog() {
   $('eventLog').onclick = () => {
     const rows = unwrap(engine.incidentLog());
-    const labels = ['Тревога', 'Закрытие двери', 'Открытие двери', 'Закрытие выхода', 'Открытие выхода',
-      'Возгорание', 'Распространение огня', 'Дым', 'Прибытие', 'Отправление', 'Свет выключен',
-      'Свет включён', 'Лестница закрыта', 'Лестница открыта', 'Препятствие', 'Препятствие убрано',
-      'Зона закрыта', 'Зона открыта', 'Табличка «ВЫХОД» выключена', 'Табличка «ВЫХОД» включена', 'Дым рассеян',
-      'Очаг потушен', 'Распространение дыма', 'Ослабление дыма', 'Открытие зоны по таймеру'];
     $('logList').replaceChildren(...rows.map(([tick, type, vertex, applied]) => {
       const row = document.createElement('li');
       row.dataset.pending = String(!applied);
-      row.textContent = `${(tick / 10).toFixed(1)} с · ${labels[type] || type}${vertex < 0 ? '' : ' · V' + vertex} · ${applied ? 'применено' : 'ожидает'}`;
+      row.textContent = `${(tick / 10).toFixed(1)} с · ${settings.labels[type] || type}${vertex < 0 ? '' : ' · V' + vertex} · ${applied ? 'применено' : 'ожидает'}`;
       return row;
     }));
     $('logDialog').showModal();
@@ -581,6 +514,23 @@ function bindPlaybackControls() {
 }
 
 function bindSettings() {
+  const file = $('profileFile');
+  $('defaultProfiles').onclick = () => {
+    file.value = '';
+    showProfiles(null);
+  };
+  file.onchange = async () => {
+    const apply = $('form').querySelector('.primary');
+    apply.disabled = true;
+    try {
+      showProfiles(file.files.length ? await file.files[0].text() : null);
+    } catch (error) {
+      file.value = '';
+      document.querySelector('.formerror').textContent = error.message;
+    } finally {
+      apply.disabled = false;
+    }
+  };
   $('reset').onclick = () => resetSimulation(activeConfig);
   $('strategy').onchange = () => {
     try {
@@ -601,7 +551,7 @@ function bindSettings() {
   };
   $('map').onchange = () => {
     const map = read('map'),
-      cfg = { ...activeConfig, people: [100, 60, 200][map] };
+      cfg = { ...activeConfig, people: settings.maps[map][1] };
     $('people').value = cfg.people;
     resetSimulation(cfg);
   };
@@ -622,7 +572,7 @@ function bindSettings() {
 }
 
 function bindInspector() {
-  for (const key of Object.keys(flags))
+  for (const { id: key } of $('research').querySelectorAll('button[aria-pressed]'))
     $(key).onclick = () => {
       flags[key] = !flags[key];
       $(key).setAttribute('aria-pressed', String(flags[key]));
@@ -658,7 +608,7 @@ async function boot() {
   const { default: init } = await import(/* @vite-ignore */ url);
   const module = await init();
   engine = new module.Session();
-  createFields(engine.viewSettings());
+  createFields();
   scene = new Scenery(inspectAgent);
   await scene.load();
   resetSimulation(readSettings());

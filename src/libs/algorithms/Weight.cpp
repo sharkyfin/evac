@@ -1,30 +1,5 @@
-constexpr char MaximumCost(char) { return CHAR_MAX; }
-
-constexpr signed char MaximumCost(signed char) { return SCHAR_MAX; }
-
-constexpr unsigned char MaximumCost(unsigned char) { return UCHAR_MAX; }
-
-constexpr short MaximumCost(short) { return SHRT_MAX; }
-
-constexpr unsigned short MaximumCost(unsigned short) { return USHRT_MAX; }
-
-constexpr int MaximumCost(int) { return INT_MAX; }
-
-constexpr unsigned int MaximumCost(unsigned int) { return UINT_MAX; }
-
-constexpr long MaximumCost(long) { return LONG_MAX; }
-
-constexpr unsigned long MaximumCost(unsigned long) { return ULONG_MAX; }
-
-constexpr long long MaximumCost(long long) { return LLONG_MAX; }
-
-constexpr unsigned long long MaximumCost(unsigned long long) { return ULLONG_MAX; }
-
-constexpr float MaximumCost(float) { return FLT_MAX; }
-
-constexpr double MaximumCost(double) { return DBL_MAX; }
-
-constexpr long double MaximumCost(long double) { return LDBL_MAX; }
+template <PathCost T>
+constexpr T MaximumCost(T) { return std::numeric_limits<T>::max(); }
 
 template <class Cost>
 bool IsValidWeight(Cost weight) {
@@ -43,7 +18,7 @@ Status ReadWeight(const Result<Edge*>& edge,
 
 template <class Cost>
 bool TryAddDistance(Cost distance, Cost weight, Cost& sum) {
-    constexpr bool integer = Cost(1) / Cost(2) == Cost(0);
+    constexpr bool integer = std::numeric_limits<Cost>::is_integer;
     if constexpr (integer) {
         if (weight > MaximumCost(weight) - distance) return false;
     }

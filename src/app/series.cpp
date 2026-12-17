@@ -4,7 +4,6 @@
 #include <string_view>
 #include <iostream>
 #include <initializer_list>
-#include <new>
 
 // Один уровень фактора, пять повторов. Генерация/спавн исключены из CPU-времени.
 static Status series(std::ostream& summary, const char* factor, int level, Config config) {
@@ -51,8 +50,7 @@ static Status sweep(std::ostream& summary, Strategy strategy) {
     if (auto result = levels(summary, base, "load", {10, 20, 50, 100, 200, 500, 1000},
                              [](Config& c, int n) { c.people = n; }); !result) return result;
     if (auto result = levels(summary, base, "employees", {0, 30, 70, 100}, [](Config& c, int n) {
-            c.visitors = 0;
-            c.employees = n;
+            c.profiles = standardMix(n, 0);
         }); !result) return result;
     if (auto result = levels(summary, base, "vision", {2, 6, 10},
                              [](Config& c, int n) { c.vision = n; }); !result) return result;
@@ -155,12 +153,7 @@ static Status run(std::string_view mode, unsigned selectedSeed, Strategy strateg
     return {};
 }
 
-int main(int argc, char** argv) try {
-    auto strategy = readStudyStrategy(argc, argv);
-    if (!strategy) {
-        std::cerr << strategy.error().message << '\n';
-        return 2;
-    }
+static int command(int argc, char** argv, Strategy strategy) {
     if (argc != 2 && argc != 3) {
         std::cerr << "evac_series <summary.csv> | --stress [seed] | --tower-stress [seed] | --search\n";
         return 2;
@@ -173,15 +166,7 @@ int main(int argc, char** argv) try {
             seed.size() != 1 || seed.front() < '1' || seed.front() > '3') return 2;
         selectedSeed = seed.front() - '0';
     }
-    if (auto result = run(mode, selectedSeed, *strategy); !result) {
-        std::cerr << result.error().message << '\n';
-        return 1;
-    }
-    if (!std::cout.flush()) {
-        std::cerr << "Ошибка записи CSV.\n";
-        return 1;
-    }
-} catch (const std::bad_alloc&) {
-    std::cerr << "Недостаточно памяти.\n";
-    return 1;
+    return reportResult(run(mode, selectedSeed, strategy));
 }
+
+int main(int argc, char** argv) { return runStudy(argc, argv, command, 2); }

@@ -23,7 +23,7 @@ struct AgentTrace {
     int agent{-1}, size{}, cursor{};
     VertexId history[capacity];
     SearchTrace search;
-    Candidate choices[4];
+    Candidate choices[Cognition::choiceLimit];
     int choiceCount{};
 
     void select(int id);

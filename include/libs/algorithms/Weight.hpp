@@ -1,8 +1,8 @@
 #pragma once
 
 #include "libs/core/Result.hpp"
-#include <float.h>
-#include <limits.h>
+#include <concepts>
+#include <limits>
 
 template <class Cost>
 struct Distance {
@@ -10,22 +10,14 @@ struct Distance {
     bool known{false};
 };
 
-// Перегрузки явно задают поддерживаемые типы стоимости.
-template <class T> T MaximumCost(T) = delete;
-constexpr char MaximumCost(char);
-constexpr signed char MaximumCost(signed char);
-constexpr unsigned char MaximumCost(unsigned char);
-constexpr short MaximumCost(short);
-constexpr unsigned short MaximumCost(unsigned short);
-constexpr int MaximumCost(int);
-constexpr unsigned int MaximumCost(unsigned int);
-constexpr long MaximumCost(long);
-constexpr unsigned long MaximumCost(unsigned long);
-constexpr long long MaximumCost(long long);
-constexpr unsigned long long MaximumCost(unsigned long long);
-constexpr float MaximumCost(float);
-constexpr double MaximumCost(double);
-constexpr long double MaximumCost(long double);
+template <class T>
+concept PathCost = std::same_as<T, char> || std::same_as<T, signed char> || std::same_as<T, unsigned char> ||
+    std::same_as<T, short> || std::same_as<T, unsigned short> || std::same_as<T, int> || std::same_as<T, unsigned int> ||
+    std::same_as<T, long> || std::same_as<T, unsigned long> || std::same_as<T, long long> ||
+    std::same_as<T, unsigned long long> || std::same_as<T, float> || std::same_as<T, double> || std::same_as<T, long double>;
+
+template <PathCost T>
+constexpr T MaximumCost(T);
 
 template <class Cost>
 bool IsValidWeight(Cost weight);

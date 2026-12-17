@@ -40,10 +40,13 @@ Status RelaxOutgoing(const G& graph, VertexId current, Weight& weight,
 }
 
 template <class G, class Cost, class Weight, class OnSettle, class Stop>
-Status ScanHeap(const G& graph, Weight& weight, ShortestPaths<Cost>& paths,
+Status ScanHeap(const G& graph, VertexId start, Weight& weight, ShortestPaths<Cost>& paths,
     DynamicArray<bool>& settled, OnSettle& onSettle, Stop stop,
     DistanceQueue<Cost>& queue, DynamicArray<VertexId>* touched = nullptr) {
-    if (auto added = queue.Add({paths.start, Cost{}}); !added) return added;
+    paths.start = start;
+    paths.edgeCount = graph.EdgeCount();
+    paths.distance[start.Index()] = {Cost{}, true};
+    if (auto added = queue.Add({start, Cost{}}); !added) return added;
     while (!queue.IsEmpty()) {
         const auto entry = queue.Pop();
         if (!entry) return std::unexpected(entry.error());
@@ -57,19 +60,12 @@ Status ScanHeap(const G& graph, Weight& weight, ShortestPaths<Cost>& paths,
     return {};
 }
 
-template <class Cost, class G>
-Result<ShortestPaths<Cost>> PreparePaths(const G& graph, VertexId start,
-    DynamicArray<bool>& settled) {
-    const int count = graph.VertexCount();
-    if (!start.Fits(count)) return Fail(ErrorCode::OutOfRange, "Вершина с таким ID отсутствует.");
+template <class Cost>
+Result<ShortestPaths<Cost>> PreparePaths(int count, DynamicArray<bool>& settled) {
     ShortestPaths<Cost> paths;
-    paths.start = start;
-    paths.edgeCount = graph.EdgeCount();
     if (auto sized = paths.distance.Resize(count); !sized) return std::unexpected(sized.error());
     if (auto sized = paths.predecessor.Resize(count); !sized) return std::unexpected(sized.error());
     if (auto sized = settled.Resize(count); !sized) return std::unexpected(sized.error());
-    paths.distance[start.Index()].known = true;
-
     return paths;
 }
 
@@ -86,10 +82,10 @@ auto DijkstraHeap(const G& graph, VertexId start, Weight&& weight, OnSettle&& on
     if (!validated) return SearchResult(std::unexpected(validated.error()));
 
     DynamicArray<bool> settled;
-    auto paths = PreparePaths<Cost>(graph, start, settled);
+    auto paths = PreparePaths<Cost>(graph.VertexCount(), settled);
     if (!paths) return paths;
     DistanceQueue<Cost> queue;
-    const auto scanned = ScanHeap(graph, weight, *paths, settled, onSettle, [](VertexId) { return false; }, queue);
+    const auto scanned = ScanHeap(graph, start, weight, *paths, settled, onSettle, [](VertexId) { return false; }, queue);
     if (!scanned) return SearchResult(std::unexpected(scanned.error()));
     return paths;
 }
@@ -106,7 +102,7 @@ template <class Cost>
 Result<Path> DijkstraWorkspace<Cost>::Route(VertexId target) const {
     if (!target.Fits(settled.GetSize())) return Fail(ErrorCode::OutOfRange, "Unknown target");
     if (!settled[target.Index()]) return Path{};
-    return RestorePath(paths, target);
+    return RestoreChain(paths.predecessor, paths.edgeCount, paths.start, target);
 }
 
 template <class Cost>
@@ -116,10 +112,9 @@ Status DijkstraWorkspace<Cost>::Search(const G& graph, VertexId start, Weight we
         return Fail(ErrorCode::OutOfRange, "Вершина с таким ID отсутствует.");
     if (paths.distance.GetSize() != graph.VertexCount()) {
         DynamicArray<bool> freshSettled;
-        auto fresh = PreparePaths<Cost>(graph, start, freshSettled);
+        auto fresh = PreparePaths<Cost>(graph.VertexCount(), freshSettled);
         if (!fresh) return std::unexpected(fresh.error());
         paths = Move(*fresh);
-        paths.distance[start.Index()].known = false;
         settled = Move(freshSettled);
     } else {
         for (int i = 0; i < touched.GetSize(); ++i) {
@@ -129,15 +124,12 @@ Status DijkstraWorkspace<Cost>::Search(const G& graph, VertexId start, Weight we
     }
     touched.Reset();
     queue.Reset();
-    if (auto added = touched.Append(start); !added) return std::unexpected(added.error());
-    paths.start = start;
-    paths.edgeCount = graph.EdgeCount();
-    paths.distance[start.Index()] = {Cost{}, true};
+    if (auto added = touched.Append(start); !added) return added;
     auto onSettle = [&](VertexId v) {
         const int i = v.Index();
         return record(v, paths.distance[i].value, v == start ? Predecessor{} : paths.predecessor[i]);
     };
-    return ScanHeap(graph, weight, paths, settled, onSettle, stop, queue, &touched);
+    return ScanHeap(graph, start, weight, paths, settled, onSettle, stop, queue, &touched);
 }
 
 template <class Cost>

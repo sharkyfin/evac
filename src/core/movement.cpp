@@ -26,7 +26,7 @@ Status Movement::advanceTransit(Agent& agent) {
 }
 
 Status Movement::cancelTransit(Agent& agent, VertexId target) {
-    const auto& destination = building.cell(building.point(target));
+    const auto& destination = building.cell(target);
     if (building.tile(agent.motion.at) == Tile::Stair && destination.tile == Tile::Flight)
         world.passages[int(destination.passage)].flow -= stairDirection(destination);
     world.cells[target.Index()].occupant.reset();
@@ -175,21 +175,22 @@ Result<std::optional<VertexId>> Movement::findSideStep(const Agent& agent) const
     return side;
 }
 
-Status Movement::yieldOnStairs(Agent& agent, VertexId target) {
+Status Movement::yieldPassage(Agent& agent, VertexId target, bool closedQueue) {
     ++stats.conflicts;
     if (telemetry) ++telemetry[target.Index()].conflicts;
-    if (building.tile(agent.motion.at) == Tile::Stair) {
+    if (closedQueue || building.tile(agent.motion.at) == Tile::Stair) {
         auto side = findSideStep(agent);
         if (!side) return std::unexpected(side.error());
         if (*side) {
-            agent.navigation.clear();
+            agent.navigation.invalidate(clock);
             startTransit(agent, **side);
             agent.navigation.reason = Reason::Conflict;
+            ++agent.metrics.conflicts;
             return {};
         }
     }
     const int blocked = agent.motion.blockedTicks;
-    if (blocked > 12 && blocked % 25 == 0)
+    if (stair(building.tile(target)) && blocked > 12 && blocked % 25 == 0)
         if (auto result = avoidTemporarily(agent, target, clock, clock + 15); !result) return result;
     waitForPassage(agent);
     return {};
@@ -217,31 +218,23 @@ Status Movement::handleOccupiedCell(Agent& agent, VertexId target, Agent& occupa
     // После закрытия выхода с марша люди могут возвращаться навстречу очереди.
     // Сначала освобождаем площадку, затем по одному отступаем к ней.
     if (faceToFace && to == Tile::Flight && agent.motion.blockedTicks >= 6) {
-        auto& passage = world.passages[int(building.cell(building.point(target)).passage)];
+        auto& passage = world.passages[int(building.cell(target).passage)];
         passage.drainUntil = clock + 150;
-        if (from == Tile::Stair) return yieldOnStairs(agent, target);
+        if (from == Tile::Stair) return yieldPassage(agent, target);
         if (from == Tile::Flight && target != agent.motion.previous)
             if (auto step = avoidTemporarily(agent, target, clock, clock + 15); !step) return step;
     }
-    ++stats.conflicts;
-    if (telemetry) ++telemetry[target.Index()].conflicts;
     const int turn = clock + int(agent.id);
     const int blocked = agent.motion.blockedTicks;
-    const bool canYield = !stair(from) && !stair(to) && !occupant.moving();
-    if (canYield && to != Tile::Pad && blocked >= 12 && turn % 7 == 0 &&
-        occupant.motion.blockedTicks >= 6 && needsSideStep(agent, occupant)) {
-        auto side = findSideStep(agent);
-        if (!side) return std::unexpected(side.error());
-        if (*side) {
-            agent.navigation.invalidate(clock);
-            startTransit(agent, **side);
-            agent.navigation.reason = Reason::Conflict;
-            ++agent.metrics.conflicts;
-            return {};
-        }
-    }
+    // Порог можно освободить шагом в коридор. На самом марше движение только вдоль пролёта.
+    if (!occupant.moving() && from != Tile::Flight && to != Tile::Flight && to != Tile::Pad &&
+        blocked >= 12 && turn % 7 == 0 && occupant.motion.blockedTicks >= 6 && needsSideStep(agent, occupant))
+        return yieldPassage(agent, target, true);
 
-    const bool mayPush = canYield && agent.traits.selfishness >= 75 && blocked >= 3 &&
+    ++stats.conflicts;
+    if (telemetry) ++telemetry[target.Index()].conflicts;
+    const bool mayPush = !occupant.moving() && !stair(from) && !stair(to) &&
+                         agent.traits.selfishness >= 75 && blocked >= 3 &&
                          occupant.state != State::AtPad && occupant.motion.readyAt <= clock;
     if (mayPush && turn % 5 == 0) {
         ++stats.attempts;
@@ -267,7 +260,7 @@ Status Movement::resolveIntent(const Intent& intent) {
         waitForPassage(agent);
         return {};
     }
-    if (!reserveStairEntry(agent.motion.at, intent.target)) return yieldOnStairs(agent, intent.target);
+    if (!reserveStairEntry(agent.motion.at, intent.target)) return yieldPassage(agent, intent.target);
     if (cell.occupant) return handleOccupiedCell(agent, intent.target, people[int(*cell.occupant)]);
     startTransit(agent, intent.target);
     return {};

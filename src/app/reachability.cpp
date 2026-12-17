@@ -9,8 +9,7 @@ Result<DynamicArray<int>> physicalExitDistances(const Simulation& sim) {
     if (auto sized = steps.Resize(cells.GetSize()); !sized) return std::unexpected(sized.error());
     int count = 0;
     for (int i = 0; i < cells.GetSize(); ++i) {
-        const auto tile = b.tile(VertexId(i));
-        const bool exit = (tile == Tile::Exit || tile == Tile::Pad) && !impassable(cells[i]);
+        const bool exit = exitTile(b.tile(VertexId(i))) && !impassable(cells[i]);
         steps[i] = exit ? 0 : -1;
         bfs->visited[i] = exit || impassable(cells[i]);
         if (exit) bfs->order[count++] = VertexId(i);

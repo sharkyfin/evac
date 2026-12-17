@@ -1,5 +1,9 @@
 #include "core/agent.hpp"
 
+bool MotionState::canUseExit(const Memory& cell, int tick) const {
+    return cell.exit && (!cell.pad || tick >= padRetryAfter);
+}
+
 bool NavigationState::recentlyVisited(VertexId v) const {
     for (unsigned i = 0; i < steps && i < 4; ++i)
         if (recent[i] == v) return true;

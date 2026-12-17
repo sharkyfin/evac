@@ -7,8 +7,8 @@
 
 struct Building::Data {
     Layout layout;
-    GridGraph graph;
-    DynamicArray<FloorId> passages;
+    GridGraph graph{};
+    DynamicArray<FloorId> passages{};
     int exits{};
     bool landingPad{};
 };
@@ -18,14 +18,41 @@ Building::Building(const Building&) noexcept = default;
 Building& Building::operator=(const Building&) noexcept = default;
 Building::~Building() = default;
 
+SharedPtr<Profiles> standardMix(int employees, int visitors) {
+    SharedPtr<Profiles> mix(new Profiles);
+    const int rest = employees >= 0 && employees <= 100 && visitors >= 0 && visitors <= 100
+        ? 100 - employees - visitors : -1;
+    if (!mix->Append({"employees", "Сотрудник", employees, true, 0, 0, 100, true}) ||
+        !mix->Append({"visitors", "Посетитель", visitors, false, 18, 87, 100, false}) ||
+        !mix->Append({"strangers", "Незнакомец", rest, false, 0, 0, 100, false})) return SharedPtr<Profiles>();
+    return mix;
+}
+
+Status validate(const Profiles& profiles) {
+    int remaining = 100;
+    for (int i = 0; i < profiles.GetSize(); ++i) {
+        const auto& p = profiles[i];
+        if (p.key.empty() || p.key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos ||
+            p.name.empty() || p.share < 0 || p.share > remaining || p.pace < 1 || p.pace > 300 ||
+            p.minSteps < 0 || p.minSteps > p.maxSteps || (p.knowsPlan && p.maxSteps))
+            return Fail(ErrorCode::InvalidArgument, "Проверьте долю, знания и скорость каждого профиля.");
+        for (int j = 0; j < i; ++j)
+            if (p.key == profiles[j].key) return Fail(ErrorCode::InvalidArgument, "Ключ профиля повторяется.");
+        remaining -= p.share;
+    }
+    if (remaining)
+        return Fail(ErrorCode::InvalidArgument, "Сумма долей профилей должна равняться 100%.");
+    return {};
+}
+
 Status validate(const Config& c) {
-    if (c.map < Map::Hospital || c.map > Map::Evolution)
+    if (!validMap(c.map))
         return Fail(ErrorCode::InvalidArgument, "Неизвестная карта.");
     if (c.people < 1)
         return Fail(ErrorCode::InvalidArgument, "Укажите положительное число людей.");
-    if (c.employees < 0 || c.visitors < 0 || c.employees > 100 || c.visitors > 100 - c.employees ||
-        c.selfish < 0 || c.selfish > 100)
-        return Fail(ErrorCode::InvalidArgument, "Проверьте проценты профилей.");
+    if (!c.profiles) return Fail(ErrorCode::Allocation, "Недоступны профили агентов.");
+    if (auto result = validate(*c.profiles); !result) return result;
+    if (c.selfish < 0 || c.selfish > 100) return Fail(ErrorCode::InvalidArgument, "Доля эгоистов от 0 до 100%.");
     if (c.vision < 1 || c.vision > maximumVision || c.fov < 45 || c.fov > 360)
         return Fail(ErrorCode::InvalidArgument, "Радиус 1–36 м, угол 45–360°.");
     if (c.limit < 1 || c.limit > 36000 || c.alarmTick < 0 || c.alarmTick > 36000 || c.speedPercent < 50 ||
@@ -49,12 +76,8 @@ uint32_t deterministicRoll(uint32_t seed, int tick, int id) {
     return n ^ (n >> 16);
 }
 Result<Building> materialize(const Layout& layout) {
-    Layout copy;
-    copy.map = layout.map;
-    copy.width = layout.width;
-    copy.height = layout.height;
-    copy.floors = layout.floors;
-    copy.seed = layout.seed;
+    Layout copy{.map = layout.map, .width = layout.width, .height = layout.height,
+                .floors = layout.floors, .seed = layout.seed};
     auto clone = [](auto& dst, const auto& src) -> Status {
         auto owned = src.Clone();
         if (!owned) return std::unexpected(owned.error());
@@ -71,7 +94,7 @@ Result<Building> materialize(const Layout& layout) {
     return Building::build(Move(copy), /*procedural=*/false);
 }
 static Status validateLayoutDimensions(const Layout& layout) {
-    if (layout.map < Map::Hospital || layout.map > Map::Evolution ||
+    if (!validMap(layout.map) ||
         layout.width < 1 || layout.height < 1 || layout.floors < 1 ||
         layout.width > INT_MAX / layout.height / layout.floors ||
         layout.cells.GetSize() != layout.width * layout.height * layout.floors)
@@ -108,10 +131,12 @@ static Result<VertexId> indexFloorCells(Layout& layout, const Building& building
                 if (!id)
                     return std::unexpected(id.error());
                 cell.vertex = *id;
+                if (cell.tile == Tile::Door) cell.place = Place::Door;
+                if (cell.tile == Tile::Flight) cell.place = Place::Flight;
                 if (cell.tile == Tile::Floor && cell.place == Place::Unknown && !layout.rooms.IsEmpty())
                     cell.place = layout.levels[f].supportsPopulation() ? Place::Corridor : Place::Hall;
                 landingPad |= cell.tile == Tile::Pad;
-                exitCount += cell.tile == Tile::Exit || cell.tile == Tile::Pad;
+                exitCount += exitTile(cell.tile);
                 if (cell.tile == Tile::Exit)
                     groundExit = *id;
                 for (auto q : {Point{x - 1, y, f}, Point{x, y - 1, f}}) {
@@ -133,17 +158,14 @@ static Status connectStairFlight(Layout& layout, const Building& building, GridG
         auto& cell = layout.cells[layout.index(p)];
         if (cell.tile != tile || cell.rise != rise || int(cell.passage) >= 0) return false;
         cell.passage = passage;
+        if (tile == Tile::Stair) cell.place = p.floor == low.floor ? Place::Up : Place::Down;
         return true;
     };
     if (!attach(low, Tile::Stair, 0) || !attach(high, Tile::Stair, 0))
         return Fail(ErrorCode::InvalidTopology, "Некорректные пороги лестницы.");
-    for (int d = 1; d <= well.run; ++d)
-        if (!attach(well.at(-1, d, lowerLevel), Tile::Flight, 2 * d - 1) ||
-            !attach(well.at(1, d, lowerLevel), Tile::Flight, well.risers - (2 * d - 1)))
-            return Fail(ErrorCode::InvalidTopology, "Некорректная геометрия лестничного марша.");
-    for (int lane = -1; lane <= 1; ++lane)
-        if (!attach(well.at(lane, well.run + 1, lowerLevel), Tile::Flight, well.risers / 2))
-            return Fail(ErrorCode::InvalidTopology, "Некорректная поворотная площадка.");
+    bool valid = true;
+    well.forEachStep(lowerLevel, [&](Point p, int rise) { valid &= attach(p, Tile::Flight, rise); });
+    if (!valid) return Fail(ErrorCode::InvalidTopology, "Некорректная геометрия лестничного марша или площадки.");
     if (auto added = passages.Append(low.floor); !added)
         return added;
     Point lip = well.at(1, 1, lowerLevel);
@@ -176,7 +198,7 @@ static Status validateStairConnections(const Building& building) {
         int degree = 0;
         auto checked = building.graph().ForEachOutgoing(cell.vertex, [&](VertexId n, EdgeId) -> Status {
             ++degree;
-            if (building.cell(building.point(n)).passage != cell.passage)
+            if (building.cell(n).passage != cell.passage)
                 return Fail(ErrorCode::InvalidTopology, "Лестничный марш соединён с чужим порогом.");
             return {};
         });
@@ -316,15 +338,7 @@ static Status indexLandmarks(Layout& layout, bool procedural) {
     return {};
 }
 
-Result<SharedPtr<Building::Data>> Building::allocate(Layout layout) {
-    try {
-        return SharedPtr<Data>(new Data{Move(layout), {}, {}, 0});
-    } catch (const std::bad_alloc&) {
-        return Fail(ErrorCode::Allocation, "Не удалось выделить память для здания.");
-    }
-}
-
-Result<Building> Building::build(Layout layout, bool procedural) {
+Result<Building> Building::build(Layout layout, bool procedural) try {
     if (auto result = validateLayoutDimensions(layout); !result) return std::unexpected(result.error());
     if (auto result = resetCellTopology(layout); !result) return std::unexpected(result.error());
 
@@ -334,9 +348,7 @@ Result<Building> Building::build(Layout layout, bool procedural) {
         if (layout.wells[i].lastFloor == -1) layout.wells[i].lastFloor = layout.floors - 1;
     if (auto s = indexLandmarks(layout, procedural); !s) return std::unexpected(s.error());
 
-    auto storage = allocate(Move(layout));
-    if (!storage) return std::unexpected(storage.error());
-    auto& data = *storage;
+    SharedPtr<Data> data(new Data{.layout = Move(layout)});
     const Building building(data);
     auto groundExit = indexFloorCells(data->layout, building, data->graph, data->exits, data->landingPad);
     if (!groundExit) return std::unexpected(groundExit.error());
@@ -346,6 +358,8 @@ Result<Building> Building::build(Layout layout, bool procedural) {
     if (auto result = validateGroundExitReachability(data->graph, *groundExit); !result)
         return std::unexpected(result.error());
     return building;
+} catch (const std::bad_alloc&) {
+    return Fail(ErrorCode::Allocation, "Не удалось выделить память для здания.");
 }
 const Landmark* Building::landmark(Point p) const {
     const int id = cell(p).landmark;
@@ -446,7 +460,9 @@ bool Building::joinsOnFloor(Point p, Point q) const {
     return stair(a.tile) && stair(b.tile) && delta >= -2 && delta <= 2;
 }
 
-Tile Building::tile(VertexId v) const { return cell(point(v)).tile; }
+const Cell& Building::cell(VertexId v) const { return cell(point(v)); }
+
+Tile Building::tile(VertexId v) const { return cell(v).tile; }
 
 int Layout::index(Point p) const { return (p.level() * height + p.y) * width + p.x; }
 

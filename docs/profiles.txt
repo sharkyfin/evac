@@ -1,0 +1,5 @@
+# key        share plan minSteps maxSteps pace uniform name
+employees      35    1       0       0    100    1    Сотрудник
+visitors       30    0      18      87    100    0    Посетитель
+strangers      25    0       0       0    100    0    Незнакомец
+guides         10    1       0       0     95    0    Экскурсовод

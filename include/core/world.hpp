@@ -3,6 +3,8 @@
 #include "libs/pointers/SharedPtr.hpp"
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <span>
 
 enum class Map { Hospital, Bunker, Evolution };
 enum class Tile {
@@ -60,9 +62,11 @@ struct Stairwell {
     static constexpr int run = 5, risers = 4 * run;
     static constexpr double floorHeight = 5.; // Три метра в координатах сетки по 0,6 м.
     Point at(int lane, int depth, int floor) const;
+    void forEachStep(int floor, auto visit) const;
 };
 constexpr bool stair(Tile t);
 constexpr bool solid(Tile t);
+constexpr bool exitTile(Tile t) { return t == Tile::Exit || t == Tile::Pad; }
 enum class FloorRole { Interior, Underground, Entrance, Roof };
 struct Floor {
     int number{};
@@ -96,6 +100,31 @@ struct Landmark {
     std::optional<int> streetReference{};
     bool twoSided{};
 };
+inline constexpr RoomKind medical[]{RoomKind::Ward, RoomKind::Treatment, RoomKind::Staff, RoomKind::Waiting,
+    RoomKind::Supply, RoomKind::Sanitary};
+inline constexpr RoomKind shelter[]{RoomKind::Command, RoomKind::Supply, RoomKind::Technical, RoomKind::Bunks,
+    RoomKind::Sanitary, RoomKind::Laboratory};
+inline constexpr RoomKind commercial[]{RoomKind::Office, RoomKind::OpenOffice, RoomKind::Meeting, RoomKind::Lounge,
+    RoomKind::Kitchen, RoomKind::Technical};
+
+struct Archetype {
+    const char *key, *name, *label, *levelLabel;
+    int people, uniform;
+    int width, height, floors, minWells, maxWells;
+    bool bunker, roof, clinical;
+    std::span<const RoomKind> rooms;
+};
+inline constexpr Archetype archetypes[]{
+    {"hospital", "Hospital", "Больница", "Палатное отделение",
+     100, 2, 100, 70, 3, 2, 4, false, false, true, medical},
+    {"bunker", "Bunker", "Бункер", "Технический уровень",
+     60, 4, 80, 60, 5, 1, 3, true, false, false, shelter},
+    {"evolution", "Evolution", "Башня «Эволюция»", "Офисный уровень",
+     200, 6, 80, 80, 9, 2, 5, false, true, false, commercial}
+};
+
+constexpr bool validMap(Map map) { return unsigned(map) < std::size(archetypes); }
+
 struct GenerationConfig {
     Map map{Map::Evolution};
     uint32_t seed{42};
@@ -105,13 +134,13 @@ struct GenerationConfig {
 struct Layout {
     Map map{};
     int width{}, height{}, floors{};
-    DynamicArray<Cell> cells;
-    DynamicArray<Stairwell> wells;
-    DynamicArray<Floor> levels;
-    DynamicArray<Room> rooms;
-    DynamicArray<Portal> portals;
-    DynamicArray<Fixture> fixtures;
-    DynamicArray<Landmark> landmarks;
+    DynamicArray<Cell> cells{};
+    DynamicArray<Stairwell> wells{};
+    DynamicArray<Floor> levels{};
+    DynamicArray<Room> rooms{};
+    DynamicArray<Portal> portals{};
+    DynamicArray<Fixture> fixtures{};
+    DynamicArray<Landmark> landmarks{};
     uint32_t seed{};
     int index(Point p) const;
     bool inside(Point p) const;
@@ -122,7 +151,6 @@ class Building {
     struct Data;
     SharedPtr<const Data> data;
     explicit Building(const SharedPtr<Data>& owner);
-    static Result<SharedPtr<Data>> allocate(Layout);
     static Result<Building> build(Layout, bool procedural);
     friend Result<Building> materialize(const Layout&);
     friend Result<Building> generate(GenerationConfig);
@@ -153,6 +181,7 @@ public:
     int index(Point p) const;
     bool inside(Point p) const;
     const Cell& cell(Point p) const;
+    const Cell& cell(VertexId v) const;
     Point point(VertexId v) const;
     double elevation(Point p) const;
     int climb(Point p, Point q) const;
@@ -172,15 +201,29 @@ inline constexpr int maximumVision = viewDistance.maximum;
 enum class Strategy { Cognitive, Reactive };
 struct IncidentSettings {
     int probability{85}; // Проценты за интервал.
-    int interval{160};   // Такты.
-    int intensity{2}, scale{3}; // Дым 1–3, радиус и число волн 1–5.
+    int interval{120};   // Такты.
+    int intensity{2}, scale{4}; // Дым 1–3, радиус и число волн 1–5.
 };
+struct Profile {
+    std::string key, name;
+    int share;
+    bool knowsPlan;
+    int minSteps, maxSteps, pace;
+    bool uniform;
+};
+using Profiles = DynamicArray<Profile>;
+[[nodiscard]] Status validate(const Profiles&);
+SharedPtr<Profiles> standardMix(int employees = 35, int visitors = 35);
+
 struct Config {
-    Strategy strategy{Strategy::Cognitive};
+    static constexpr Map defaultMap = Map::Evolution;
+    static constexpr Strategy defaultStrategy = Strategy::Cognitive;
+    SharedPtr<const Profiles> profiles = standardMix();
+    Strategy strategy{defaultStrategy};
     IncidentSettings incidents;
-    Map map{Map::Evolution};
+    Map map{defaultMap};
     uint32_t seed{42};
-    int people{200}, employees{35}, visitors{35}, selfish{30}, vision{viewDistance.mean}, fov{viewAngle.mean};
+    int people{archetypes[int(defaultMap)].people}, selfish{30}, vision{viewDistance.mean}, fov{viewAngle.mean};
     int limit{6000}, alarmTick{100}, capacity{8}, speedPercent{100};
     bool hazards{true}, profileSearch{};
 };

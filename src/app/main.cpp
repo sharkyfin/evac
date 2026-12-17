@@ -14,8 +14,8 @@ static Result<int> number(std::string_view text) {
 }
 
 static Result<Event> parseEvent(std::string_view text) {
-    int fields[]{0, 0, 0, 3, 2, 120};
-    constexpr int capacity = sizeof(fields) / sizeof(fields[0]);
+    int fields[]{0, 0, 0, eventDefaults.waves, eventDefaults.strength, eventDefaults.duration};
+    constexpr int capacity = std::size(fields);
     int count = 0;
     while (count < capacity) {
         const auto separator = text.find(':');
@@ -40,33 +40,29 @@ static Status setConfigOption(Config& config, std::string_view key, std::string_
         return {};
     }
     if (key == "--map") {
-        if (value == "hospital") config.map = Map::Hospital;
-        else if (value == "bunker") config.map = Map::Bunker;
-        else if (value == "evolution") config.map = Map::Evolution;
-        else return Fail(ErrorCode::InvalidArgument, "Неизвестная карта.");
-        return {};
+        for (int i = 0; i < int(std::size(archetypes)); ++i)
+            if (value == archetypes[i].key) {
+                config.map = Map(i);
+                return {};
+            }
+        return Fail(ErrorCode::InvalidArgument, "Неизвестная карта.");
     }
     auto parsed = number(value);
     if (!parsed) return std::unexpected(parsed.error());
     const int n = *parsed;
-    if (key == "--seed" && n >= 0) config.seed = uint32_t(n);
-    else if (key == "--people") config.people = n;
-    else if (key == "--ticks") config.limit = n;
-    else if (key == "--alarm") config.alarmTick = n;
-    else if (key == "--employees") config.employees = n;
-    else if (key == "--visitors") config.visitors = n;
-    else if (key == "--vision") config.vision = n;
-    else if (key == "--fov") config.fov = n;
-    else if (key == "--selfish") config.selfish = n;
-    else if (key == "--speed-percent") config.speedPercent = n;
-    else if (key == "--capacity") config.capacity = n;
-    else if (key == "--incident-probability") config.incidents.probability = n;
-    else if (key == "--incident-interval") config.incidents.interval = n;
-    else if (key == "--incident-intensity") config.incidents.intensity = n;
-    else if (key == "--incident-scale") config.incidents.scale = n;
-    else if (key == "--profile" && (n == 0 || n == 1)) config.profileSearch = n;
+    if (key == "--profile" && (n == 0 || n == 1)) config.profileSearch = n;
     else if (key == "--hazards" && (n == 0 || n == 1)) config.hazards = n;
-    else return Fail(ErrorCode::InvalidArgument, "Неизвестный параметр или значение.");
+    else if (key == "--alarm") config.alarmTick = n;
+    else {
+        bool found = false;
+        eachParameter(config, [&](const char* name, auto& field, int min, int max, const char*) {
+            if (key.starts_with("--") && key.substr(2) == name && n >= min && n <= max) {
+                field = n;
+                found = true;
+            }
+        });
+        if (!found) return Fail(ErrorCode::InvalidArgument, "Неизвестный параметр или значение.");
+    }
     return {};
 }
 
@@ -85,13 +81,12 @@ static Status writeRun(const Scenario& scenario, const char* rosterFile) {
         roster.close();
         if (!roster) return Fail(ErrorCode::Io, "Ошибка записи профилей.");
     }
-    if (!std::cout.flush()) return Fail(ErrorCode::Io, "Ошибка записи CSV.");
     return {};
 }
 
 static Status writeHelp() {
     std::cout << "evac --map hospital|bunker|evolution --strategy cognitive|reactive "
-                 "--seed N --people N --ticks N --alarm N --employees % --visitors % "
+                 "--seed N --people N --ticks N --alarm N [--employees % --visitors % | --profiles file] "
                  "--selfish % --vision m --fov deg --hazards 0|1 --capacity N --speed-percent N "
                  "--agents profiles.csv --event tick:type:vertex[:scale[:intensity[:duration]]] --profile 0|1 "
                  "--incident-probability % --incident-interval ticks "
@@ -105,14 +100,26 @@ static Status writeHelp() {
 static Status run(int argc, char** argv) {
     Config config;
     const char* rosterFile = nullptr;
+    const char* profilesFile = nullptr;
+    if (!config.profiles) return Fail(ErrorCode::Allocation, "Недоступны профили агентов.");
+    int employees = (*config.profiles)[0].share, visitors = (*config.profiles)[1].share;
+    bool customShares = false, customPeople = false;
     DynamicArray<Event> manual;
     for (int i = 1; i < argc; i += 2) {
         const std::string_view key = argv[i];
         if (key == "--help") return writeHelp();
         if (i + 1 >= argc) return Fail(ErrorCode::InvalidArgument, "Отсутствует значение параметра.");
         const std::string_view value = argv[i + 1];
+        customPeople |= key == "--people";
         if (key == "--agents") {
             rosterFile = argv[i + 1];
+        } else if (key == "--profiles") {
+            profilesFile = argv[i + 1];
+        } else if (key == "--employees" || key == "--visitors") {
+            auto n = number(value);
+            if (!n) return std::unexpected(n.error());
+            (key == "--employees" ? employees : visitors) = *n;
+            customShares = true;
         } else if (key == "--event") {
             auto event = parseEvent(value);
             if (!event) return std::unexpected(event.error());
@@ -121,16 +128,22 @@ static Status run(int argc, char** argv) {
             return option;
         }
     }
+    if (!customPeople) config.people = archetypes[int(config.map)].people;
+    if (profilesFile) {
+        if (customShares) return Fail(ErrorCode::InvalidArgument, "Доли заданы в файле профилей.");
+        std::ifstream file(profilesFile);
+        if (!file) return Fail(ErrorCode::Io, "Не удалось открыть файл профилей.");
+        auto profiles = readProfiles(file);
+        if (!profiles) return std::unexpected(profiles.error());
+        config.profiles = *profiles;
+    } else if (customShares) config.profiles = standardMix(employees, visitors);
     auto scenario = Scenario::create(config, manual);
     if (!scenario) return std::unexpected(scenario.error());
     return writeRun(*scenario, rosterFile);
 }
 
 int main(int argc, char** argv) try {
-    if (auto result = run(argc, argv); !result) {
-        std::cerr << result.error().message << '\n';
-        return 1;
-    }
+    return reportResult(run(argc, argv));
 } catch (const std::bad_alloc&) {
     std::cerr << "Недостаточно памяти.\n";
     return 1;

@@ -155,12 +155,24 @@ button[aria-pressed='true'] {
   gap: 4px;
 }
 #floors button {
+  position: relative;
   padding: 3px 8px;
   font: 600 14px ui-monospace, monospace;
   background: #202632c9;
   border-color: #49515c;
   width: 32px;
   height: clamp(24px, 4.7vh, 39px);
+}
+#floors button.burning::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ff9a4f;
+  box-shadow: 0 0 5px #ff732b;
 }
 #floors button[aria-pressed='true'] {
   background: #6a57b9;
@@ -347,9 +359,11 @@ dialog {
 dialog::backdrop {
   background: #10141bad;
 }
+#profileFile { max-width: 100%; }
+#profileFields { overflow-wrap: anywhere; }
 .fields {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin: 16px 0;
 }

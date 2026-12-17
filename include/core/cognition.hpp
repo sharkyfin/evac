@@ -1,16 +1,18 @@
 #pragma once
 #include "core/knowledge.hpp"
 
-enum class Goal { None, Exit, Approach, Retreat, Sign, Door, Stair, Return, Explore, Backtrack, Scan, Wait };
+// Goal codes 2 and 9 are retired. Keep the remaining CSV values stable.
+enum class Goal { None, Exit, Retreat = 3, Sign, Door, Stair, Return, Explore, Scan = 10, Wait };
 enum class Outcome { None, Reached, Exhausted, Blocked, Stale, Superseded, Returned, Displaced };
 // Values are persisted in CSV traces. Code 8 is retired.
 enum class Cause { Start, Arrival, Evidence, Obstruction, Risk, Queue, Loop, Timeout, Push = 9, Shortcut };
-enum class BranchState { Unexplored, Partial, Exhausted, Blocked, Uncertain };
 
 struct Sector {
     VertexId at{-1};
-    // 0..15: observed boundary mask, 16: label, 17/18: up/down, 19: doorway.
+    // Младшие четыре бита задают ещё не осмотренные стороны.
+    static constexpr int sign = 16, up = 17, down = 18, doorway = 19, arrival = 20;
     int direction{};
+    static constexpr Sector stairs(VertexId at, int direction) { return {at, direction > 0 ? up : down}; }
     bool operator==(const Sector&) const = default;
 };
 struct Branch {
@@ -18,7 +20,7 @@ struct Branch {
     int gained{}, attempts{}, retry{}, revision{};
     uint8_t sight{};
     bool dark{};
-    BranchState state{};
+    static constexpr int exhausted = Memory::never;
     bool available(int tick, int localRevision) const;
 };
 
@@ -27,8 +29,10 @@ class BranchMemory {
     DynamicArray<Branch> slots;
     int used{};
     static int locate(const DynamicArray<Branch>&, Sector);
+    int index(Sector) const;
 public:
     const Branch* find(Sector) const;
+    Branch* find(Sector);
     [[nodiscard]] Result<Branch*> edit(Sector);
     int size() const;
     int bytes() const;
@@ -47,26 +51,25 @@ struct Candidate {
 struct Intention {
     Goal kind{};
     Sector key;
-    int score{}, since{}, progress{}, remaining{}, startRevision{};
+    int score{}, since{}, progress{}, startRevision{};
 };
 
 struct Footprint {
     VertexId from, to;
     int revision;
-    bool fork;
 };
 struct Cognition {
+    static constexpr int choiceLimit = 4, historyLimit = 64;
     BranchMemory branches;
     Intention intent;
     Outcome outcome{};
     Cause cause{};
     DynamicArray<Footprint> history;
     unsigned steps{};
-    int count{}, lastDiscovery{}, lastSearch{-1}, widening{}, loops{}, searches{};
+    int count{}, lastSearch{-1}, widening{}, loops{}, searches{};
     bool loop{}, enteredStair{};
-    VertexId landing{-1};
     [[nodiscard]] Status arrive(const Knowledge&, VertexId from, VertexId at, unsigned moved,
                                 int tick, bool displaced);
     uint8_t forkBonus(VertexId v) const;
-    [[nodiscard]] Status finish(Outcome, const Knowledge&, int tick);
+    void finish(Outcome, const Knowledge&, int tick);
 };

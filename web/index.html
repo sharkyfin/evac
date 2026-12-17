@@ -16,11 +16,7 @@
         <div id="error" role="alert" hidden></div>
       </section>
       <div class="choice glass">
-        <select id="map" aria-label="Выбор карты">
-          <option value="2">Башня «Эволюция»</option>
-          <option value="0">Больница</option>
-          <option value="1">Бункер</option>
-        </select>
+        <select id="map" aria-label="Выбор карты"></select>
         <select id="strategy" aria-label="Алгоритм навигации"
           title="Смена алгоритма начинает новый прогон с тем же seed"></select>
       </div>
@@ -105,7 +101,10 @@
         <div class="paneltitle">
           Параметры прогона <button type="button" class="close" aria-label="Закрыть">×</button>
         </div>
-        <div class="fields"></div>
+        <div class="fields" id="parameters"></div>
+        <label>Профили агентов <input id="profileFile" type="file" accept=".txt,text/plain" /></label>
+        <button id="defaultProfiles" type="button" hidden>Стандартные профили</button>
+        <div class="fields" id="profileFields"></div>
         <label><input id="hazards" type="checkbox" checked /> Случайные происшествия</label>
         <details class="incident-settings">
           <summary>Параметры происшествий</summary>
@@ -120,32 +119,12 @@
         <div class="paneltitle">
           Событие на этаже <button type="button" class="close-event" aria-label="Закрыть">×</button>
         </div>
-        <label
-          >Действие<select id="eventType">
-            <option value="5">Возгорание</option>
-            <option value="7">Задымление</option>
-            <option value="1">Закрыть дверь</option>
-            <option value="2">Открыть дверь</option>
-            <option value="3">Закрыть выход</option>
-            <option value="4">Открыть выход</option>
-            <option value="10">Отключить свет на этаже</option>
-            <option value="11">Включить свет на этаже</option>
-            <option value="12">Перекрыть клетку лестницы</option>
-            <option value="13">Открыть клетку лестницы</option>
-            <option value="14">Поставить препятствие</option>
-            <option value="15">Убрать препятствие</option>
-            <option value="16">Закрыть зону на время</option>
-            <option value="17">Открыть зону</option>
-            <option value="18">Выключить табличку «ВЫХОД»</option>
-            <option value="19">Включить табличку «ВЫХОД»</option>
-            <option value="20">Рассеять дым</option>
-            <option value="21">Потушить очаг</option>
-          </select></label
-        ><label>Клетка<select id="target"></select></label>
+        <label>Действие<select id="eventType"></select></label>
+        <label>Клетка<select id="target"></select></label>
         <canvas id="eventMap" aria-label="План для выбора клетки"></canvas>
         <div class="fields incident-fields">
           <label>Интенсивность дыма <input id="eventIntensity" type="number" min="1" max="3" value="2" required /></label>
-          <label>Масштаб, клеток / волн <input id="eventScale" type="number" min="1" max="5" value="3" required /></label>
+          <label>Масштаб события <input id="eventScale" type="number" min="1" max="5" value="3" required /></label>
           <label>Длительность, с <input id="eventDuration" type="number" min="1" max="3600" value="12" required /></label>
           <label>Задержка, с <input id="eventDelay" type="number" min="0" max="3600" value="0" required /></label>
         </div>

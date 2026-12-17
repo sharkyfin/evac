@@ -1,28 +1,9 @@
 #include "core/world.hpp"
 #include "libs/GraphRandom.hpp"
 #include <algorithm>
-#include <span>
 
 constexpr int hallHalfWidth = 3;
 constexpr int retries = 4;
-constexpr RoomKind medical[]{RoomKind::Ward, RoomKind::Treatment, RoomKind::Staff, RoomKind::Waiting,
-    RoomKind::Supply, RoomKind::Sanitary};
-constexpr RoomKind shelter[]{RoomKind::Command, RoomKind::Supply, RoomKind::Technical, RoomKind::Bunks,
-    RoomKind::Sanitary, RoomKind::Laboratory};
-constexpr RoomKind commercial[]{RoomKind::Office, RoomKind::OpenOffice, RoomKind::Meeting, RoomKind::Lounge,
-    RoomKind::Kitchen, RoomKind::Technical};
-
-struct Archetype {
-    int width, height, floors, minWells, maxWells;
-    bool bunker, roof;
-    std::span<const RoomKind> rooms;
-};
-constexpr Archetype archetypes[]{
-    {100, 70, 3, 2, 4, false, false, medical},
-    {80, 60, 5, 1, 3, true, false, shelter},
-    {80, 80, 9, 2, 5, false, true, commercial}
-};
-
 static int choose(GraphRandom& rng, int first, int last) {
     return first + *rng.Index(last - first + 1);
 }
@@ -51,25 +32,17 @@ static Status planShafts(Layout& layout, const Archetype& type, GraphRandom& rng
 }
 
 static void buildStairwell(Layout& layout, int floor, const Stairwell& well) {
-    auto mark = [&](int lane, int depth, Tile tile, int rise = 0) {
-        auto& cell = layout.cells[layout.index(well.at(lane, depth, floor))];
-        cell.tile = tile;
-        cell.rise = static_cast<int8_t>(rise);
-    };
-    for (int depth = 1; depth <= well.run + 1; ++depth)
+    for (int depth = 0; depth <= well.run + 1; ++depth)
         for (int lane = -2; lane <= 2; ++lane)
-            mark(lane, depth, Tile::Shaft);
-    for (int lane = -2; lane <= 2; ++lane)
-        mark(lane, 0, Tile::Floor);
-    if (floor > well.firstFloor) mark(1, 0, Tile::Stair);
+            paint(layout, well.at(lane, depth, floor), depth ? Tile::Shaft : Tile::Floor);
+    if (floor > well.firstFloor) paint(layout, well.at(1, 0, floor), Tile::Stair);
     if (floor == well.lastFloor) return;
-    mark(-1, 0, Tile::Stair);
-    for (int depth = 1; depth <= well.run; ++depth) {
-        mark(-1, depth, Tile::Flight, 2 * depth - 1);
-        mark(1, depth, Tile::Flight, well.risers - (2 * depth - 1));
-    }
-    for (int lane = -1; lane <= 1; ++lane)
-        mark(lane, well.run + 1, Tile::Flight, well.risers / 2);
+    paint(layout, well.at(-1, 0, floor), Tile::Stair);
+    well.forEachStep(floor, [&](Point p, int rise) {
+        auto& cell = layout.cells[layout.index(p)];
+        cell.tile = Tile::Flight;
+        cell.rise = static_cast<int8_t>(rise);
+    });
 }
 
 struct Strip { int first, end; };
@@ -77,12 +50,10 @@ struct FloorProgram {
     DynamicArray<Strip> northSouth;
     Strip eastWest[2]{};
     int bands{};
-    int firstRoom{};
 };
 
 static Result<FloorProgram> planCirculation(const Layout& layout, GraphRandom& rng) {
     FloorProgram plan;
-    plan.firstRoom = layout.rooms.GetSize();
     int previous = 1;
     for (int i = 0; i <= layout.wells.GetSize(); ++i) {
         const bool atEdge = i == layout.wells.GetSize();
@@ -106,44 +77,6 @@ static Result<FloorProgram> planCirculation(const Layout& layout, GraphRandom& r
         plan.eastWest[i] = {center - 1, center - 1 + width};
     }
     return plan;
-}
-
-static Status planRooms(Layout& layout, int f, const Archetype& type, const FloorProgram& plan, GraphRandom& rng) {
-    const int n = plan.northSouth.GetSize();
-    for (int column = 0; column <= n; ++column) {
-        const int left = column == 0 ? 1 : plan.northSouth[column - 1].end;
-        const int right = column == n ? layout.width - 1 : plan.northSouth[column].first;
-        if (right - left < 6) continue;
-        for (int band = 0; band <= plan.bands; ++band) {
-            const int end = band == plan.bands ? layout.height - 1 : plan.eastWest[band].first;
-            int y = band == 0 ? 1 : plan.eastWest[band - 1].end;
-            while (end - y >= 6) {
-                int next = std::min(end, y + choose(rng, 7, 13));
-                if (end - next < 6) next = end;
-                const Rect area{left + 1, y + 1, right - 1, next - 1};
-                const int room = layout.rooms.GetSize();
-                RoomKind kind = type.rooms[choose(rng, 0, int(type.rooms.size()) - 1)];
-                if (room == plan.firstRoom) {
-                    if (type.bunker) kind = RoomKind::Laboratory;
-                }
-                if (!type.bunker && f == 0 && column == 0 && band == 0 && next == end)
-                    kind = RoomKind::Reception;
-                if (auto added = layout.rooms.Append({FloorId(f), area, kind}); !added) return added;
-                const bool leftEntry = column == n || (column > 0 && choose(rng, 0, 1));
-                auto portal = [&](bool west) {
-                    // Пол помещения, порог и соседняя полоса уже принадлежат разным областям.
-                    const int doorY = choose(rng, area.top + 1, area.bottom - 2);
-                    return layout.portals.Append({room, west ? column - 1 : column,
-                                                  {west ? left : right - 1, doorY, f}});
-                };
-                if (auto added = portal(leftEntry); !added) return added;
-                if (column > 0 && column < n && choose(rng, 0, 4) == 0)
-                    if (auto added = portal(!leftEntry); !added) return added;
-                y = next;
-            }
-        }
-    }
-    return {};
 }
 
 static Tile roomFixture(RoomKind kind, bool secondary) {
@@ -187,24 +120,62 @@ static Status furnishWall(Layout& layout, int roomId, Tile tile, int facing, Gra
     return {};
 }
 
-static Status furnish(Layout& layout, int roomId, std::span<const Portal> portals, GraphRandom& rng) {
-    const auto& room = layout.rooms[roomId];
+static Status buildRoom(Layout& layout, Room room, int column, int lastColumn,
+                        GraphRandom& planning, GraphRandom& furniture) {
+    const int id = layout.rooms.GetSize();
+    if (auto added = layout.rooms.Append(room); !added) return added;
     const auto r = room.area;
-    // У боковой стены можно ставить мебель, только если в ней нет двери.
-    int facing = 0;
-    if (portals.size() == 1 && choose(rng, 0, 3) == 0)
-        facing = portals.front().at.x < r.left ? 3 : 1;
-    if (auto placed = furnishWall(layout, roomId, roomFixture(room.kind, false), facing, rng); !placed)
+    fill(layout, int(room.floor), r, Tile::Floor);
+    auto door = [&](bool west) {
+        const Point at{west ? r.left - 1 : r.right, choose(planning, r.top + 1, r.bottom - 2), room.floor};
+        paint(layout, at, Tile::Door);
+        return layout.portals.Append({id, west ? column - 1 : column, at});
+    };
+    const bool west = column == lastColumn || (column > 0 && choose(planning, 0, 1));
+    if (auto added = door(west); !added) return added;
+    const bool twoDoors = column > 0 && column < lastColumn && choose(planning, 0, 4) == 0;
+    if (twoDoors)
+        if (auto added = door(!west); !added) return added;
+
+    // Боковую стену можно занять только напротив единственной двери.
+    const int facing = !twoDoors && choose(furniture, 0, 3) == 0 ? (west ? 3 : 1) : 0;
+    if (auto placed = furnishWall(layout, id, roomFixture(room.kind, false), facing, furniture); !placed)
         return placed;
     if (r.bottom - r.top < 6 || (r.right - r.left) * (r.bottom - r.top) < 30) return {};
-    return furnishWall(layout, roomId, roomFixture(room.kind, true), 2, rng);
+    return furnishWall(layout, id, roomFixture(room.kind, true), 2, furniture);
+}
+
+static Status planRooms(Layout& layout, int f, const Archetype& type, const FloorProgram& plan,
+                        GraphRandom& planning, GraphRandom& furniture) {
+    const int firstRoom = layout.rooms.GetSize();
+    const int n = plan.northSouth.GetSize();
+    for (int column = 0; column <= n; ++column) {
+        const int left = column == 0 ? 1 : plan.northSouth[column - 1].end;
+        const int right = column == n ? layout.width - 1 : plan.northSouth[column].first;
+        if (right - left < 6) continue;
+        for (int band = 0; band <= plan.bands; ++band) {
+            const int end = band == plan.bands ? layout.height - 1 : plan.eastWest[band].first;
+            int y = band == 0 ? 1 : plan.eastWest[band - 1].end;
+            while (end - y >= 6) {
+                int next = std::min(end, y + choose(planning, 7, 13));
+                if (end - next < 6) next = end;
+                const Rect area{left + 1, y + 1, right - 1, next - 1};
+                RoomKind kind = type.rooms[choose(planning, 0, int(type.rooms.size()) - 1)];
+                if (type.bunker && layout.rooms.GetSize() == firstRoom) kind = RoomKind::Laboratory;
+                if (!type.bunker && f == 0 && column == 0 && band == 0 && next == end)
+                    kind = RoomKind::Reception;
+                const Room room{FloorId(f), area, kind};
+                if (auto built = buildRoom(layout, room, column, n, planning, furniture); !built) return built;
+                y = next;
+            }
+        }
+    }
+    return {};
 }
 
 static Status solveFloor(Layout& layout, int f, const Archetype& type, GraphRandom& planning, GraphRandom& furniture) {
     auto plan = planCirculation(layout, planning);
     if (!plan) return std::unexpected(plan.error());
-    const int firstPortal = layout.portals.GetSize();
-    if (auto built = planRooms(layout, f, type, *plan, planning); !built) return built;
     fill(layout, f, {0, 0, layout.width, layout.height}, Tile::Wall);
     for (int i = 0; i < plan->northSouth.GetSize(); ++i) {
         const auto strip = plan->northSouth[i];
@@ -220,15 +191,7 @@ static Status solveFloor(Layout& layout, int f, const Archetype& type, GraphRand
                     layout.cells[layout.index({x, y, f})].place = Place::Junction;
         }
     }
-    int nextPortal = firstPortal;
-    for (int i = plan->firstRoom; i < layout.rooms.GetSize(); ++i) {
-        fill(layout, f, layout.rooms[i].area, Tile::Floor);
-        const int first = nextPortal;
-        while (nextPortal < layout.portals.GetSize() && layout.portals[nextPortal].room == i) ++nextPortal;
-        const std::span portals(&layout.portals[first], static_cast<size_t>(nextPortal - first));
-        if (auto set = furnish(layout, i, portals, furniture); !set) return set;
-    }
-    for (int i = firstPortal; i < layout.portals.GetSize(); ++i) paint(layout, layout.portals[i].at, Tile::Door);
+    if (auto built = planRooms(layout, f, type, *plan, planning, furniture); !built) return built;
 
     if (type.roof) {
         for (int x = 1; x < layout.width - 1; ++x)
@@ -318,12 +281,8 @@ static Status repairPortals(Layout& layout) {
 }
 
 static Result<Layout> draft(GenerationConfig config, const Archetype& type, int attempt) {
-    Layout layout;
-    layout.map = config.map;
-    layout.width = config.width;
-    layout.height = config.height;
-    layout.floors = type.floors;
-    layout.seed = config.seed;
+    Layout layout{.map = config.map, .width = config.width, .height = config.height,
+                  .floors = type.floors, .seed = config.seed};
     if (auto s = layout.cells.Resize(layout.width * layout.height * layout.floors); !s)
         return std::unexpected(s.error());
     if (auto s = layout.levels.Resize(layout.floors); !s) return std::unexpected(s.error());
@@ -337,7 +296,7 @@ static Result<Layout> draft(GenerationConfig config, const Archetype& type, int 
 }
 
 Result<Building> generate(GenerationConfig config) {
-    if (config.map < Map::Hospital || config.map > Map::Evolution)
+    if (!validMap(config.map))
         return Fail(ErrorCode::InvalidArgument, "Неизвестная карта.");
     const auto& type = archetypes[int(config.map)];
     if (config.width == 0) config.width = type.width;

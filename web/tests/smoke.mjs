@@ -119,12 +119,18 @@ try {
   await get('reset').click();
   assert.equal(await get('time').textContent(), '00:00');
   await get('options').click();
-  await get('employees').fill('100');
-  await get('visitors').fill('80');
+  await get('share-0').fill('100');
+  await get('share-1').fill('80');
   await get('form').locator('button.primary').click();
   assert.ok(await page.locator('.formerror').textContent());
-  await get('employees').fill('35');
-  await get('visitors').fill('35');
+  await get('share-0').fill('35');
+  await get('share-1').fill('35');
+  await get('profileFile').setInputFiles({
+    name: 'profiles.txt', mimeType: 'text/plain',
+    buffer: Buffer.from('a 0 1 0 0 100 0 A\nb 0 0 0 0 100 0 B\nc 0 0 1 5 100 0 C\nguides 100 1 0 0 95 1 Гиды'),
+  });
+  await get('share-3').waitFor();
+  assert.equal(await get('share-3').inputValue(), '100');
   await get('people').fill('20');
   await get('form').locator('button.primary').click();
   await get('alarm').click();
@@ -151,6 +157,7 @@ try {
   assert.equal(rows.length, 2);
   assert.equal(rows[1].split(',').length, rows[0].split(',').length);
   assert.match(rows[1], /,Cognitive,20,/);
+  assert.match(rows[1], /guides:100:20:/);
   const layoutInfo = await get('layoutInfo').textContent();
   await get('strategy').selectOption('reactive');
   assert.equal(await get('time').textContent(), '00:00');
@@ -203,7 +210,8 @@ try {
       if (noScene.ok || typeof noScene.code !== 'number' || !noScene.message)
         throw Error('WASM не вернул типизированную ошибку пустой сессии.');
       for (const session of [a, b]) {
-        check(session.reset(1, 10, 7, 30, 30, 40, 4, 120, true, 200, 8, 100, 65, 240, 2, 3, 'cognitive'));
+        check(session.reset({ map: 1, people: 10, seed: 7, shares: [30, 30, 40], selfish: 40, vision: 4, fov: 120,
+          ticks: 200, 'incident-probability': 65, 'incident-interval': 240, 'incident-scale': 3 }));
         const outOfRange = session.step(-1);
         if (outOfRange.ok || typeof outOfRange.code !== 'number' || outOfRange.code === noScene.code)
           throw Error('Ошибки состояния и диапазона должны различаться.');
@@ -219,7 +227,7 @@ try {
         if (left.sightRange !== left.radius) throw Error('Неверная дальность при нормальном освещении.');
       }
       const geometry = check(a.geometry());
-      if (!geometry.rooms.length || !geometry.portals.length || !geometry.fixtures.length ||
+      if (!geometry.roomCount || !geometry.portals.length || !geometry.fixtures.length ||
           !geometry.landmarks.some((sign) => sign.kind === 1) || geometry.topology !== check(b.geometry()).topology)
         throw Error('Несогласованный манифест процедурной планировки.');
       if (geometry.exitBoards.length !== 1 || 'signs' in geometry || 'arrows' in geometry)
@@ -270,7 +278,8 @@ try {
     try {
       const observed = [];
       for (const [map, from, to] of [[1, 3, 4], [2, 7, 8]]) {
-        check(sim.reset(map, 40, 42, 100, 0, 0, 6, 120, false, 1400, 1, 100, 65, 240, 2, 3, 'cognitive'));
+        check(sim.reset({ map, people: 40, shares: [100, 0, 0], selfish: 0, vision: 6, fov: 120,
+          hazards: false, ticks: 1400, capacity: 1 }));
         const { levels, tiles, width, height } = check(sim.geometry());
         const at = levels[to].height, below = levels[from].height;
         if (map === 2) {

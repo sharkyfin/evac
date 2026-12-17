@@ -1,38 +1,17 @@
 #include "core/events.hpp"
 #include <algorithm>
 #include <cstdlib>
+#include <span>
 
-constexpr int fireInterval = 40, smokeInterval = 8, maxWaves = 5, maxEventTick = 100000;
-
-static bool isGlobalEvent(EventType type) {
-    return type == EventType::Alarm || type == EventType::Arrival || type == EventType::Departure;
-}
+constexpr int fireInterval = 60, stairFireInterval = 40, smokeInterval = 8, maxWaves = 5, maxEventTick = 100000;
 
 Status validateTarget(EventType type, const Cell& cell) {
     const auto tile = cell.tile;
     if (type < EventType::Block || type > EventType::ReleaseZone || isGlobalEvent(type) || solid(tile))
         return Fail(ErrorCode::InvalidArgument, "У события нет такой цели.");
-    switch (type) {
-    case EventType::CloseExit:
-    case EventType::OpenExit:
-        if (tile != Tile::Exit && tile != Tile::Pad)
-            return Fail(ErrorCode::InvalidArgument, "Выберите клетку выхода.");
-        break;
-    case EventType::Block:
-    case EventType::Unblock:
-        if (tile != Tile::Door) return Fail(ErrorCode::InvalidArgument, "Выберите дверной проём.");
-        break;
-    case EventType::CloseStairs:
-    case EventType::OpenStairs:
-        if (!stair(tile)) return Fail(ErrorCode::InvalidArgument, "Выберите клетку лестницы.");
-        break;
-    case EventType::DisableExitBoard:
-    case EventType::EnableExitBoard:
-        if (!cell.exitBoard) return Fail(ErrorCode::InvalidArgument, "В этой клетке нет таблички «ВЫХОД».");
-        break;
-    default:
-        break;
-    }
+    for (const auto& rule : incidents)
+        if (rule.accepts && (type == rule.start || type == rule.recovery) && !rule.accepts(cell))
+            return Fail(ErrorCode::InvalidArgument, rule.rejection);
     return {};
 }
 
@@ -50,21 +29,16 @@ static Status validateEvent(const Building& building, int clock, Event event) {
     }
     if (!event.target.Fits(building.graph().VertexCount()))
         return Fail(ErrorCode::OutOfRange, "Неизвестная вершина события.");
-    return validateTarget(event.type, building.cell(building.point(event.target)));
+    return validateTarget(event.type, building.cell(event.target));
 }
 
 Status EventSchedule::add(const Building& building, int clock, Event e) {
     if (auto s = validateEvent(building, clock, e); !s) return s;
-    if (auto s = events.ReserveForAppend(); !s) return s;
     const int end = events.GetSize();
     if (end == cursor || events[end - 1].tick <= e.tick) return events.Append(e);
-    int first = cursor, last = end;
-    while (first < last) {
-        const int middle = first + (last - first) / 2;
-        if (events[middle].tick <= e.tick) first = middle + 1;
-        else last = middle;
-    }
-    return events.InsertAt(first, e);
+    const std::span pending(&events[cursor], std::size_t(end - cursor));
+    const auto position = std::ranges::upper_bound(pending, e.tick, {}, &Event::tick);
+    return events.InsertAt(cursor + int(position - pending.begin()), e);
 }
 
 Result<EventSchedule> EventSchedule::fork() const {
@@ -81,62 +55,74 @@ std::optional<Event> EventSchedule::takeDue(int clock) {
     return events[cursor++];
 }
 
-static Status scheduleAfter(EventSchedule& schedule, const Building& building, Event parent, int delay, EventType type,
-                     VertexId target, int waves, int intensity) {
+static Status scheduleAfter(EventSchedule& schedule, const Building& building, Event parent,
+                            int delay, EventType type, int waves = 1) {
     if (parent.tick > maxEventTick - delay) return {};
     return schedule.add(building, parent.tick,
-                        {parent.tick + delay, type, target, uint8_t(waves), uint8_t(intensity), parent.duration});
+                        {parent.tick + delay, type, parent.target, uint8_t(waves), parent.strength, parent.duration, true});
 }
+
+// Ограничение доступа останавливает людей, но не огонь и дым.
+static bool blocksSpread(const Condition& cell) { return cell.closed || cell.obstacle; }
 
 static Status releaseSmoke(const Building& building, WorldState& world, EventSchedule& schedule, Event event) {
     auto& origin = world.cells[event.target.Index()];
-    if (event.type == EventType::SmokeWave && (origin.closed || origin.obstacle || origin.smoke >= event.strength))
+    if (event.type == EventType::SmokeWave && (blocksSpread(origin) || origin.smoke >= event.strength))
         return {};
     origin.smoke = std::max(uint8_t(origin.smoke), event.strength);
     origin.smokeUntil = event.tick + event.duration;
-    if (auto result = scheduleAfter(schedule, building, event, event.duration, EventType::FadeSmoke,
-                                    event.target, 1, event.strength); !result) return result;
+    if (!origin.fire)
+        if (auto s = scheduleAfter(schedule, building, event, event.duration, EventType::FadeSmoke); !s) return s;
 
-    if (event.waves <= 1 || origin.closed || origin.obstacle) return {};
-    const int strength = std::max(1, event.strength - 1);
+    if (event.waves <= 1 || blocksSpread(origin)) return {};
+    auto wave = event;
+    wave.strength = std::max(1, event.strength - 1);
     return building.graph().ForEachOutgoing(event.target, [&](VertexId neighbor, EdgeId) -> Status {
         const auto& cell = world.cells[neighbor.Index()];
-        if (cell.closed || cell.obstacle || cell.smoke >= strength) return {};
-        return scheduleAfter(schedule, building, event, smokeInterval, EventType::SmokeWave,
-                             neighbor, event.waves - 1, strength);
+        if (blocksSpread(cell) || cell.smoke >= wave.strength) return {};
+        wave.target = neighbor;
+        return scheduleAfter(schedule, building, wave, smokeInterval, EventType::SmokeWave, event.waves - 1);
     });
+}
+
+static Status continueFire(const Building& building, EventSchedule& schedule, Event fire) {
+    const int delay = stair(building.tile(fire.target)) ? stairFireInterval : fireInterval;
+    return scheduleAfter(schedule, building, fire, delay, EventType::Spread, std::min(int(fire.waves), 2));
 }
 
 static Status igniteCell(const Building& building, WorldState& world, EventSchedule& schedule, Event event) {
     auto& cell = world.cells[event.target.Index()];
-    if (cell.fire) return {};
+    if (cell.fire || (event.type == EventType::Spread && blocksSpread(cell))) return {};
     if (auto result = world.touch(event.target); !result) return result;
     cell.fire = true;
+    if (building.cell(event.target).exitBoard) cell.exitBoardOff = true;
     if (auto result = releaseSmoke(building, world, schedule, event); !result) return result;
-    if (building.cell(building.point(event.target)).exitBoard) cell.exitBoardOff = true;
-    if (event.strength == 3)
-        if (auto result = scheduleAfter(schedule, building, event, fireInterval, EventType::DarkenFloor,
-                                        event.target, 1, event.strength); !result) return result;
-    return scheduleAfter(schedule, building, event, fireInterval, EventType::Spread,
-                         event.target, event.waves, event.strength);
+    if (event.type == EventType::Ignite && event.strength == 3)
+        if (auto s = scheduleAfter(schedule, building, event, fireInterval, EventType::DarkenFloor); !s) return s;
+    return continueFire(building, schedule, event);
 }
 
 static Status spreadFire(const Building& building, WorldState& world, EventSchedule& schedule, Event event) {
-    if (!world.cells[event.target.Index()].fire || world.cells[event.target.Index()].closed) return {};
-    const Point origin = building.point(event.target);
+    const auto& origin = world.cells[event.target.Index()];
+    if (!origin.fire || blocksSpread(origin)) return {};
     return building.graph().ForEachOutgoing(event.target, [&](VertexId neighbor, EdgeId) -> Status {
-        if (building.point(neighbor).floor != origin.floor) return {};
-        auto& cell = world.cells[neighbor.Index()];
-        if (cell.fire || cell.closed || cell.obstacle) return {};
-        if (auto result = world.touch(neighbor); !result) return result;
-        cell.fire = true;
-        if (building.cell(building.point(neighbor)).exitBoard) cell.exitBoardOff = true;
-        Event smoke = event;
-        smoke.target = neighbor;
-        if (auto result = releaseSmoke(building, world, schedule, smoke); !result) return result;
-        if (event.waves == 1) return {};
-        return scheduleAfter(schedule, building, event, fireInterval, EventType::Spread,
-                             neighbor, event.waves - 1, event.strength);
+        Event burning = event;
+        burning.target = neighbor;
+        return igniteCell(building, world, schedule, burning);
+    });
+}
+
+static Status resumeFire(const Building& building, WorldState& world, EventSchedule& schedule, Event opening) {
+    const auto& cell = world.cells[opening.target.Index()];
+    if (blocksSpread(cell)) return {};
+    if (cell.fire) return continueFire(building, schedule, opening);
+    return building.graph().ForEachOutgoing(opening.target, [&](VertexId neighbor, EdgeId) -> Status {
+        const auto& source = world.cells[neighbor.Index()];
+        if (!source.fire || blocksSpread(source)) return {};
+        auto fire = opening;
+        fire.target = neighbor;
+        fire.strength = std::max(1, int(source.smoke));
+        return continueFire(building, schedule, fire);
     });
 }
 
@@ -145,8 +131,7 @@ static Status changeZoneAccess(const Building& building, WorldState& world, Even
     const int radius = event.waves;
     const int expires = event.tick + event.duration;
     if (event.type == EventType::RestrictZone) {
-        if (auto result = scheduleAfter(schedule, building, event, event.duration, EventType::ReleaseZone,
-                                        event.target, radius, event.strength); !result) return result;
+        if (auto s = scheduleAfter(schedule, building, event, event.duration, EventType::ReleaseZone, radius); !s) return s;
     }
     for (int dy = -radius; dy <= radius; ++dy)
         for (int dx = -radius + std::abs(dy); dx <= radius - std::abs(dy); ++dx) {
@@ -199,14 +184,15 @@ Status applyHazard(const Building& building, WorldState& world, EventSchedule& s
     case EventType::Unblock:
     case EventType::OpenExit:
     case EventType::OpenStairs:
+        if (!cell.closed) break;
         cell.closed = false;
-        break;
+        return resumeFire(building, world, schedule, event);
     case EventType::Smoke:
     case EventType::SmokeWave:
         return releaseSmoke(building, world, schedule, event);
     case EventType::FadeSmoke:
-        if (cell.smokeUntil <= event.tick && !cell.fire) cell.smoke = 0;
-        break;
+        if (cell.smokeUntil > event.tick) break;
+        [[fallthrough]];
     case EventType::ClearSmoke:
         if (!cell.fire) cell.smoke = 0;
         break;
@@ -214,9 +200,12 @@ Status applyHazard(const Building& building, WorldState& world, EventSchedule& s
         cell.fire = false;
         return releaseSmoke(building, world, schedule, event);
     case EventType::AddObstacle:
-    case EventType::RemoveObstacle:
-        cell.obstacle = event.type == EventType::AddObstacle;
+        cell.obstacle = true;
         break;
+    case EventType::RemoveObstacle:
+        if (!cell.obstacle) break;
+        cell.obstacle = false;
+        return resumeFire(building, world, schedule, event);
     case EventType::DisableExitBoard:
     case EventType::EnableExitBoard:
         cell.exitBoardOff = event.type == EventType::DisableExitBoard;
@@ -227,4 +216,5 @@ Status applyHazard(const Building& building, WorldState& world, EventSchedule& s
     return {};
 }
 
+int EventSchedule::pendingIndex() const { return cursor; }
 const DynamicArray<Event>& EventSchedule::entries() const { return events; }

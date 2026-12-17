@@ -29,7 +29,6 @@ struct Penalties {
     int sum() const;
 };
 struct PathContext {
-    Penalties cost;
     int levelDelta{};
     uint8_t fork{};
     bool turnsBack{};
@@ -39,9 +38,9 @@ struct SearchWorkspace {
     BfsWorkspace bfs;
     DijkstraWorkspace<int> dijkstra;
     bool profile{};
-    AgentTrace* observer{};
+    AgentTrace trace;
 
-    SearchTrace* traceFor(AgentId id) const;
+    SearchTrace* beginSearch(AgentId id, int tick, Counters&, SearchKind kind = SearchKind::Dijkstra);
 
     template <class Search>
     auto measure(Counters& stats, Search run);
@@ -50,6 +49,6 @@ Penalties perceivedPenalty(const Memory&, int tick, int waiting);
 [[nodiscard]] Status planCognitive(Agent&, int tick, Counters&, SearchWorkspace&);
 [[nodiscard]] Status continueFlight(Agent&, const KnownGraph&);
 [[nodiscard]] Status planRoute(Agent&, bool alarm, int tick, Counters&, SearchWorkspace&,
-                               Strategy strategy = Strategy::Cognitive);
+                               Strategy strategy = Config::defaultStrategy);
 
 #include "core/navigation_templates.cpp"

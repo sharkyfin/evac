@@ -1,7 +1,6 @@
 #include "core/perception.hpp"
 #include <algorithm>
 #include <cmath>
-#include <array>
 
 struct Vision {
     int heading, radius;
@@ -77,7 +76,7 @@ bool visible(const Building& b, const Conditions& world, Point a, Point z, int h
 }
 Status initializeKnowledge(const Building& b, Agent& a) {
     auto& knowledge = a.knowledge;
-    if (auto initialized = knowledge.initialize(b, a.traits.familiarity == Familiarity::Employee); !initialized)
+    if (auto initialized = knowledge.initialize(b, a.traits.knowsPlan); !initialized)
         return initialized;
     if (knowledge.knowsPlan()) {
         knowledge.level.read(b.floor(b.point(a.motion.at).floor).number, false, LevelSource::Prior);
@@ -113,16 +112,10 @@ static Status readLocalFeatures(const Building& b, Agent& agent, Point eye, Poin
                             agent.traits.recognition / (1 + condition.smoke + int(dark))};
     const auto vertex = cell.vertex;
     if ((condition.obstacle || condition.smoke >= 3) && vertex != agent.motion.at) return {};
-    if (cell.tile == Tile::Floor && cell.place != Place::Unknown) {
+    if ((cell.tile == Tile::Floor && cell.place != Place::Unknown) ||
+        (cell.tile == Tile::Door && sight.within(21)) || (stair(cell.tile) && sight.within(18))) {
+        if (cell.tile == Tile::Stair && memory.firstStair < 0) memory.firstStair = tick;
         if (auto seen = memory.recognize(vertex, cell.place, tick); !seen) return seen;
-    } else if (cell.tile == Tile::Door && sight.within(21)) {
-        if (auto seen = memory.recognize(vertex, Place::Door, tick); !seen) return seen;
-    } else if (cell.tile == Tile::Stair && sight.within(18)) {
-        const auto place = at.floor == b.lowerFloor(cell.passage) ? Place::Up : Place::Down;
-        if (memory.firstStair < 0) memory.firstStair = tick;
-        if (auto seen = memory.recognize(vertex, place, tick); !seen) return seen;
-    } else if (cell.tile == Tile::Flight && sight.within(18)) {
-        if (auto seen = memory.recognize(vertex, Place::Flight, tick); !seen) return seen;
     }
 
     bool recognized = cell.tile == Tile::Pad && !dark && condition.smoke < 2 && sight.within(18);
@@ -223,8 +216,8 @@ Status observe(const Building& b, const Conditions& world, Agent& a,
     const Vision vision{gaze, radius, std::cos(fov * .00872664626)};
     constexpr int maxDiameter = 2 * rangeInCells(maximumVision) + 1;
     const int diameter = 2 * extent + 1;
-    std::array<int8_t, maxDiameter * maxDiameter> sample;
-    std::fill_n(sample.begin(), diameter * diameter, int8_t(-1));
+    int8_t sample[maxDiameter * maxDiameter];
+    std::fill_n(sample, diameter * diameter, int8_t(-1));
     auto withinView = [&](Point p) {
         const int x = p.x - center.x, y = p.y - center.y;
         if (std::abs(x) > extent || std::abs(y) > extent) return false;

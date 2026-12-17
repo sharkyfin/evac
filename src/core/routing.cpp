@@ -87,12 +87,9 @@ static bool recentlyVisited(const Memory& m, int tick) {
 
 // Дейкстра по длине пути до ближайшего известного выхода.
 static Status routeToExit(Agent& a, const KnownGraph& graph, int tick, Counters& stats, SearchWorkspace& search) {
-    ++stats.dijkstra;
-    auto* trace = search.traceFor(a.id);
-    if (trace) trace->begin(tick);
+    auto* trace = search.beginSearch(a.id, tick, stats);
     auto exit = [&](VertexId v) {
-        const auto m = a.knowledge.recall(v);
-        return v != a.motion.at && m.exit && (!m.pad || tick >= a.motion.padRetryAfter);
+        return v != a.motion.at && a.motion.canUseExit(a.knowledge.recall(v), tick);
     };
     auto visit = [&](VertexId v) -> Status {
         ++stats.settled;
@@ -119,68 +116,57 @@ struct Waypoint {
     }
 };
 
-struct WaypointSearch {
-    Agent& a;
-    const Knowledge& k;
-    int tick;
-    KnownGraph graph;
-    bool leaving, returning, approaching;
-    int distance;
+static Priority waypointPriority(const Knowledge& k, bool returning, bool leaving) {
+    if (returning) return Priority::Return;
+    if (k.firstStair >= 0 && (!k.level.level || k.level.towardsStreet())) return Priority::Stair;
+    if (!k.unreadSigns.IsEmpty()) return Priority::Sign;
+    return leaving ? Priority::Door : Priority::None;
+}
+
+static Status findWaypoint(Agent& a, int tick, Counters& stats, SearchWorkspace& search) {
+    const auto& k = a.knowledge;
+    const auto here = a.motion.at;
+    const auto place = k.recall(here).place;
+    const bool leaving = k.knowsDoor && (place == Place::Room || place == Place::Unknown);
+    const bool returning = k.passable(k.returnTo, tick);
+    const KnownGraph graph(k, tick, !returning);
+    const bool approaching = graph.passable(k.lastExit) && k.level.relative == k.lastExitLevel &&
+                             a.motion.canUseExit(k.recall(k.lastExit), tick);
+    const auto wanted = waypointPriority(k, returning, leaving);
+    if (!approaching && wanted == Priority::None) return {};
+
     Waypoint best;
-
-    WaypointSearch(Agent& agent, int now)
-        : a(agent), k(agent.knowledge), tick(now),
-          graph(k, now, !k.passable(k.returnTo, now)),
-          leaving(k.knowsDoor && (k.recall(a.motion.at).place == Place::Room || k.recall(a.motion.at).place == Place::Unknown)),
-          returning(graph.passable(k.returnTo)),
-          approaching(graph.passable(k.lastExit) && k.level.relative == k.lastExitLevel &&
-                      (!k.recall(k.lastExit).pad || tick >= a.motion.padRetryAfter)),
-          distance(approaching ? graph.distanceSquared(a.motion.at, k.lastExit) : 0) {}
-
-    void consider(VertexId v) {
-        if (v == a.motion.at) return;
+    int distance = approaching ? graph.distanceSquared(here, k.lastExit) : 0;
+    auto* trace = search.beginSearch(a.id, tick, stats, SearchKind::BreadthFirst);
+    auto visit = [&](VertexId v) {
+        ++stats.expanded;
+        if (trace) trace->visit(v);
+        if (v == here) return false;
         const auto m = k.recall(v);
         if (v == k.returnTo) best.offer(v, Priority::Return, Reason::Return);
         if (usefulStair(m, k.level) && !recentlyVisited(m, tick))
             best.offer(v, Priority::Stair, Reason::Stairs);
-        if (!k.unreadSigns.IsEmpty() && k.canApproachLandmark(v, tick))
-            best.offer(v, Priority::Sign, Reason::Landmark);
+        if (k.canApproachLandmark(v, tick)) best.offer(v, Priority::Sign, Reason::Landmark);
         if (leaving && m.place == Place::Door && v != a.motion.previous)
             best.offer(v, Priority::Door, Reason::Door);
-        if (!approaching || !k.needsScan(v, tick)) return;
+
+        // BFS находит ближайший ориентир. Для подхода к выходу сравниваем все точки обзора.
+        if (!approaching) return best.priority >= wanted;
+        if (!k.needsScan(v, tick)) return false;
         const int remaining = graph.distanceSquared(v, k.lastExit);
         if (remaining < distance) {
             distance = remaining;
             best = {v, Priority::Approach, Reason::ApproachExit};
         }
-    }
-
-    Status findWaypoint(Counters& stats, SearchWorkspace& search) {
-        const bool stairs = k.firstStair >= 0 && (!k.level.level || k.level.towardsStreet());
-        const bool landmarks = returning || approaching || stairs || !k.unreadSigns.IsEmpty();
-        if (!leaving && !landmarks) return {};
-        ++stats.bfs;
-        auto* trace = search.traceFor(a.id);
-        if (trace) trace->begin(tick, SearchKind::BreadthFirst);
-        auto visit = [&](VertexId v) {
-            ++stats.expanded;
-            if (trace) trace->visit(v);
-            consider(v);
-            if (approaching || returning) return !approaching && best.priority == Priority::Return;
-            if (best.priority == Priority::Stair) return true;
-            if (stairs) return false;
-            if (best.priority == Priority::Sign) return true;
-            if (!k.unreadSigns.IsEmpty()) return false;
-            return best.priority == Priority::Door;
-        };
-        auto result = search.measure(stats, [&] { return search.bfs.Search(graph, a.motion.at, visit); });
-        if (!result || best.priority == Priority::None) return result;
-        if (trace) trace->target = best.target;
-        auto path = search.bfs.Route(best.target, graph.EdgeCount());
-        if (!path) return std::unexpected(path.error());
-        return a.navigation.follow(Move(*path), best.reason);
-    }
-};
+        return false;
+    };
+    auto result = search.measure(stats, [&] { return search.bfs.Search(graph, here, visit); });
+    if (!result || best.priority == Priority::None) return result;
+    if (trace) trace->target = best.target;
+    auto path = search.bfs.Route(best.target, graph.EdgeCount());
+    if (!path) return std::unexpected(path.error());
+    return a.navigation.follow(Move(*path), best.reason);
+}
 
 static Status crossThreshold(Agent& a, const KnownGraph& graph, int tick) {
     const auto& k = a.knowledge;
@@ -241,8 +227,7 @@ static Status planReactive(Agent& a, int tick, Counters& stats, SearchWorkspace&
     }
     if (auto result = crossThreshold(a, graph, tick); !result || route.next()) return result;
     if (review) {
-        WaypointSearch waypoints(a, tick);
-        if (auto result = waypoints.findWaypoint(stats, search); !result || route.next()) return result;
+        if (auto result = findWaypoint(a, tick, stats, search); !result || route.next()) return result;
     }
     return chooseNeighbor(a, graph, tick);
 }
@@ -265,8 +250,7 @@ KnownGraph::KnownGraph(const Knowledge& k, int t, bool local) : memory(k), tick(
 
 int KnownGraph::bearing(VertexId from, VertexId to) const {
     if (!memory.knows(from) || !memory.knows(to)) return -1;
-    const auto a = graph().VertexData(from), b = graph().VertexData(to);
-    return a && b ? directionTo(**a, **b) : -1;
+    return directionTo(memory.layout->point(from), memory.layout->point(to));
 }
 
 int KnownGraph::distanceSquared(VertexId from, VertexId to) const {
@@ -289,16 +273,21 @@ Result<const int*> KnownGraph::EdgeData(EdgeId e) const {
 bool KnownGraph::passable(VertexId v) const { return memory.passable(v, tick); }
 
 bool KnownGraph::blocked(const NavigationState& route) const {
-    if (!route.next()) return false;
-    if (!passable(*route.next())) return true;
-    if (memory.hazardsChanged)
-        for (int i = route.cursor() + 1; i < route.path().vertices.GetCount(); ++i)
-            if (!passable(route.path().vertices[i])) return true;
+    const auto& vertices = route.path().vertices;
+    for (int i = route.cursor(); i < vertices.GetCount(); ++i) {
+        if (!passable(vertices[i])) return true;
+        if (!memory.hazardsChanged) break;
+    }
     return false;
 }
 
-SearchTrace* SearchWorkspace::traceFor(AgentId id) const {
-    return observer && observer->agent == int(id) ? &observer->search : nullptr;
+SearchTrace* SearchWorkspace::beginSearch(AgentId id, int tick, Counters& stats, SearchKind kind) {
+    if (kind == SearchKind::BreadthFirst) ++stats.bfs;
+    else ++stats.dijkstra;
+    if (trace.agent != int(id)) return nullptr;
+    trace.choiceCount = 0;
+    trace.search.begin(tick, kind);
+    return &trace.search;
 }
 
 int Penalties::sum() const { return risk + queue + stale; }

@@ -7,6 +7,7 @@ enum class Observation { Never, Current, Stale };
 enum class Cue { None, Door, Sign, Stair, Exit };
 enum class LevelSource { Unknown, Observed, Inferred, Prior };
 struct LevelBelief {
+    static constexpr int streetPrior = 1; // Гипотеза до получения сведений об улице.
     std::optional<int> level, street;
     LevelSource source{LevelSource::Unknown};
     int confidence{}, relative{};
@@ -52,7 +53,7 @@ class Knowledge {
     };
 
     std::optional<Building> layout;
-    bool staff{};
+    bool fullPlan{};
     friend class KnownGraph;
     PagedArray<Memory, 32> nodes;
     PagedArray<uint8_t, 64> edges;
@@ -61,6 +62,9 @@ class Knowledge {
     Review reviews[16]{};
     unsigned reviewCursor{};
     [[nodiscard]] Result<Memory*> edit(VertexId);
+    [[nodiscard]] Result<Memory*> updateCell(VertexId, std::optional<bool> blocked, int tick);
+    void mapDiscovery(int tick);
+    bool recentlyReviewed(VertexId, int tick) const;
 
 public:
     DynamicArray<VertexId> visible;
@@ -81,7 +85,7 @@ public:
     bool mapChanged{true}, hazardsChanged{};
     void acknowledge();
 
-    [[nodiscard]] Status initialize(const Building&, bool staff);
+    [[nodiscard]] Status initialize(const Building&, bool fullPlan);
     [[nodiscard]] Status learn(EdgeId);
     [[nodiscard]] Status learnCell(VertexId, std::optional<bool> blocked = {}, int tick = 0);
     [[nodiscard]] Status block(VertexId, int tick);
