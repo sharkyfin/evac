@@ -1,5 +1,32 @@
 # Дизайн симулятора эвакуации EVAC
 
+## Быстрый запуск
+
+Выполняйте команды из корня проекта. Для обоих вариантов нужен CMake 3.24 или новее.
+
+### В браузере
+
+Для запуска нужны Node.js с npm и Emscripten SDK. Команды проверены с Node.js 24. Если SDK установлен в другой папке, замените `~/emsdk` на путь к ней.
+
+```sh
+source ~/emsdk/emsdk_env.sh
+npm --prefix web ci
+npm --prefix web run wasm
+npm --prefix web run dev -- --host 127.0.0.1 --port 4173
+```
+
+Откройте [симулятор](http://127.0.0.1:4173) и нажмите ▶. Для повторного запуска без изменений достаточно последней команды.
+
+### В терминале
+
+Пример запускает симуляцию в башне «Эволюция» с 200 агентами и выводит результат в формате CSV. Сборка проверена на macOS с Apple Clang 16.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target evac --parallel 4
+./build/evac --map evolution --people 200 --seed 42
+```
+
 ---
 
 ## 1. Постановка задачи
