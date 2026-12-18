@@ -49,9 +49,7 @@ public:
 };
 struct AgentMetrics {
     int distance{}, waitTicks{}, revisits{}, evacuationTick{-1};
-    int scanTicks{}, exploreTicks{}, cycles{}, firstGoal{-1}, stalls{};
-    int goalReached{-1}, conflicts{};
-    bool stalled{};
+    int scanTicks{}, cycles{}, goalReached{-1}, conflicts{};
 };
 struct Agent {
     AgentId id{};
@@ -67,8 +65,7 @@ struct Agent {
     std::optional<VertexId> destination() const;
 };
 struct Counters {
-    int peakClaims{};
-    int64_t conflicts{}, attempts{}, pushes{}, replans{}, dijkstra{}, claimedCells{}, claims{};
-    int64_t settled{}, bfs{}, expanded{};
+    int64_t conflicts{}, attempts{}, pushes{}, replans{};
+    int64_t dijkstra{}, settled{}, bfs{}, expanded{};
     double searchMs{};
 };

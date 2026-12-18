@@ -61,7 +61,6 @@ Status Simulation::prepare(const Scenario& scenario) {
     search.profile = config.profileSearch;
     if (auto s = world.initialize(building); !s) return s;
     if (auto s = people.Resize(config.people); !s) return s;
-    if (auto s = claimCount.Resize(building.graph().VertexCount()); !s) return s;
     if (auto s = intents.Reserve(config.people); !s) return s;
     auto schedule = scenario.schedule().fork();
     if (!schedule) return std::unexpected(schedule.error());
@@ -88,8 +87,7 @@ Status Simulation::spawnPopulation(const Scenario& scenario) {
 }
 
 Status Simulation::schedule(Event e) {
-    if (fault) return std::unexpected(*fault);
-    return events.add(building, clock, e);
+    return runStatus ? events.add(building, clock, e) : runStatus;
 }
 Status Simulation::enableTelemetry() {
     if (telemetryStart >= 0) return {};
@@ -187,10 +185,8 @@ Status Simulation::applyEvent(Event event) {
     }
 }
 Status Simulation::step() {
-    if (fault) return std::unexpected(*fault);
-    auto status = tickOnce();
-    if (!status) fault = status.error();
-    return status;
+    if (runStatus) runStatus = tickOnce();
+    return runStatus;
 }
 
 void Simulation::serviceExit(Agent& agent) {
@@ -272,22 +268,7 @@ Status Simulation::collectIntent(Agent& agent) {
         return Fail(ErrorCode::InvalidState, "Неизвестная или недоступная цель.");
     const auto waitingPriority = uint32_t(std::min(1000, motion.blockedTicks) * 4 + agent.traits.selfishness);
     const auto tieBreak = deterministicRoll(config.seed, clock, int(agent.id)) % 256;
-    if (auto s = intents.Append({agent.id, *target, waitingPriority * 256 + tieBreak}); !s) return s;
-    const int count = ++claimCount[target->Index()];
-    stats.claimedCells += count == 1;
-    stats.peakClaims = std::max(stats.peakClaims, count);
-    return {};
-}
-
-Status Simulation::collectIntents() {
-    // Сбрасываем только цели предыдущего такта, без обхода всего здания.
-    for (int i = 0; i < intents.GetSize(); ++i)
-        claimCount[intents[i].target.Index()] = 0;
-    intents.Reset();
-    for (int i = 0; i < people.GetSize(); ++i)
-        if (auto result = collectIntent(people[i]); !result) return result;
-    stats.claims += intents.GetSize();
-    return {};
+    return intents.Append({agent.id, *target, waitingPriority * 256 + tieBreak});
 }
 
 void Simulation::recordWaitingTime() {
@@ -298,10 +279,6 @@ void Simulation::recordWaitingTime() {
         if (a.state == State::Waiting || a.state == State::AtPad)
             ++a.metrics.waitTicks;
         if (a.navigation.reason == Reason::Scan) ++a.metrics.scanTicks;
-        if (a.state == State::Exploring) ++a.metrics.exploreTicks;
-        const bool stalled = a.knowledge.stalled(clock, world.alarmAt);
-        if (stalled && !a.metrics.stalled) ++a.metrics.stalls;
-        a.metrics.stalled = stalled;
     }
 }
 
@@ -315,9 +292,10 @@ Status Simulation::tickOnce() {
     if (search.trace.agent >= 0) search.trace.visit(people[search.trace.agent].motion.at);
     // Все выходы освобождаются до того, как агенты увидят занятость.
     for (int i = 0; i < people.GetSize(); ++i) serviceExit(people[i]);
-    if (auto s = collectIntents(); !s) return s;
-    if (auto s = movement.resolveIntents(intents); !s)
-        return s;
+    intents.Reset();
+    for (int i = 0; i < people.GetSize(); ++i)
+        if (auto s = collectIntent(people[i]); !s) return s;
+    if (auto s = movement.resolveIntents(intents); !s) return s;
     recordWaitingTime();
     ++clock;
     return {};
@@ -331,7 +309,7 @@ const AgentTrace& Simulation::agentTrace() const { return search.trace; }
 
 int Simulation::telemetrySince() const { return telemetryStart; }
 
-const std::optional<Error>& Simulation::error() const { return fault; }
+const Status& Simulation::status() const { return runStatus; }
 bool Simulation::finished() const { return clock >= config.limit || evacuated == people.GetSize(); }
 
 int Simulation::tick() const { return clock; }

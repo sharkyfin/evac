@@ -128,8 +128,7 @@ static Result<VertexId> indexFloorCells(Layout& layout, const Building& building
                 if (solid(cell.tile))
                     continue;
                 auto id = graph.AddVertex(p);
-                if (!id)
-                    return std::unexpected(id.error());
+                if (!id) return id;
                 cell.vertex = *id;
                 if (cell.tile == Tile::Door) cell.place = Place::Door;
                 if (cell.tile == Tile::Flight) cell.place = Place::Flight;

@@ -184,6 +184,8 @@ TEST(Simulation, RejectedEventPreservesTheCurrentRun) {
     const int scheduled = sim->script().GetSize();
     auto invalid = sim->schedule({0, EventType::Smoke, VertexId(-1)});
     ASSERT_FALSE(invalid);
+    EXPECT_EQ(invalid.error().code, ErrorCode::OutOfRange);
+    EXPECT_TRUE(sim->status());
     EXPECT_EQ(sim->script().GetSize(), scheduled);
     ASSERT_TRUE(sim->step());
     EXPECT_EQ(sim->tick(), 1);
@@ -699,7 +701,7 @@ TEST(Scenario, CustomProfilesControlMemoryPaceAndClothingIndependently) {
     std::ostringstream roster;
     auto result = runExperiment(*custom, &roster);
     ASSERT_TRUE(result);
-    EXPECT_NE(result->csv.find("d:100:4:"), std::string::npos);
+    EXPECT_NE(result->csv.find(",a:0:0:0|b:0:0:0|c:0:0:0|d:100:4:"), std::string::npos);
     EXPECT_TRUE(roster.str().ends_with(",d\n"));
 }
 
@@ -1465,6 +1467,9 @@ TEST(Knowledge, PreservesSparsePagesAndResetsBetweenLayouts) {
     ASSERT_TRUE(b);
     Knowledge k;
     ASSERT_TRUE(k.initialize(*b, false));
+    const auto unknown = k.learnCell(VertexId(-1));
+    ASSERT_FALSE(unknown);
+    EXPECT_EQ(unknown.error().code, ErrorCode::OutOfRange);
     for (int i : {0, 31, 32, 511, 512, 1023, 1024, 16383, 16384}) {
         ASSERT_TRUE(!k.knows(EdgeId(i)));
         ASSERT_TRUE(k.learnCell(VertexId(i)) && k.learnCell(VertexId(i + 1)));

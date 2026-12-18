@@ -66,7 +66,7 @@ struct Cognition {
     Cause cause{};
     DynamicArray<Footprint> history;
     unsigned steps{};
-    int count{}, lastSearch{-1}, widening{}, loops{}, searches{};
+    int count{}, lastSearch{-1}, widening{}, loops{};
     bool loop{}, enteredStair{};
     [[nodiscard]] Status arrive(const Knowledge&, VertexId from, VertexId at, unsigned moved,
                                 int tick, bool displaced);

@@ -4,7 +4,7 @@
 struct Metrics {
     int evacuated{}, active{}, last{};
     int64_t totalWait{}, revisits{};
-    int64_t scanTicks{}, exploreTicks{}, cycles{}, stalls{}, discoveries{}, sightChecks{}, memoryPages{};
+    int64_t scanTicks{}, cycles{}, discoveries{}, sightChecks{}, memoryPages{};
     double mean{}, distance{};
 };
 [[nodiscard]] Metrics measure(const Simulation&);

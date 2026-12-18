@@ -214,17 +214,14 @@ Status observe(const Building& b, const Conditions& world, Agent& a,
     k.lastObservationTick = tick;
     const int gaze = a.motion.gaze < 0 ? a.motion.heading * 2 : a.motion.gaze;
     const Vision vision{gaze, radius, std::cos(fov * .00872664626)};
-    constexpr int maxDiameter = 2 * rangeInCells(maximumVision) + 1;
-    const int diameter = 2 * extent + 1;
+    // Осмотр направлений проверяет и соседей на один шаг за границей обзора.
+    constexpr int maxDiameter = 2 * rangeInCells(maximumVision) + 3;
+    const int margin = extent + 1, diameter = 2 * margin + 1;
     int8_t sample[maxDiameter * maxDiameter];
-    std::fill_n(sample, diameter * diameter, int8_t(-1));
+    for (int i = 0; i < diameter * diameter; ++i) sample[i] = -1;
     auto withinView = [&](Point p) {
-        const int x = p.x - center.x, y = p.y - center.y;
-        if (std::abs(x) > extent || std::abs(y) > extent) return false;
-        auto& cached = sample[(y + extent) * diameter + x + extent];
-        if (cached < 0) {
-            cached = visibleOnFloor(b, world, center, p, vision, &k.sightChecks);
-        }
+        auto& cached = sample[(p.y - center.y + margin) * diameter + (p.x - center.x + margin)];
+        if (cached < 0) cached = visibleOnFloor(b, world, center, p, vision, &k.sightChecks);
         return cached != 0;
     };
     if (auto result = recordVisibleCells(b, world, a, center, extent, tick, dark, withinView); !result)

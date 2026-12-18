@@ -9,9 +9,7 @@ Metrics measure(const Simulation& s) {
         m.totalWait += a.metrics.waitTicks;
         m.revisits += a.metrics.revisits;
         m.scanTicks += a.metrics.scanTicks;
-        m.exploreTicks += a.metrics.exploreTicks;
         m.cycles += a.metrics.cycles;
-        m.stalls += a.metrics.stalls;
         m.discoveries += a.knowledge.discoveries;
         m.sightChecks += a.knowledge.sightChecks;
         m.memoryPages += a.knowledge.allocatedPages();

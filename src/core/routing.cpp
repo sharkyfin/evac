@@ -235,12 +235,8 @@ static Status planReactive(Agent& a, int tick, Counters& stats, SearchWorkspace&
 Status planRoute(Agent& agent, bool alarm, int tick, Counters& stats, SearchWorkspace& search, Strategy strategy) {
     if (!alarm) return planRoutineWalk(agent, tick, stats);
     if (strategy == Strategy::Cognitive) return planCognitive(agent, tick, stats, search);
-    auto result = planReactive(agent, tick, stats, search);
-    if (!result) return result;
+    if (auto result = planReactive(agent, tick, stats, search); !result) return result;
     agent.knowledge.acknowledge();
-    const auto reason = agent.navigation.routeReason();
-    if (agent.metrics.firstGoal < 0 && agent.navigation.next() && reason != Reason::LocalStep)
-        agent.metrics.firstGoal = tick;
     return {};
 }
 

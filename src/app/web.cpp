@@ -61,41 +61,36 @@ struct Run {
 };
 constexpr int peopleStride = 11, hazardStride = 6;
 
-static int writeAgentPose(double* row, int id, const Agent& agent, const Building& layout) {
-    const auto& transit = agent.motion.transit;
-    const Point from = layout.point(agent.motion.at);
-    const Point to = transit ? layout.point(transit->target) : from;
-    const double progress = transit ? 1. - double(transit->remaining) / transit->duration : 0.;
-    const double start = layout.elevation(from);
-    const double elevation = start + (layout.elevation(to) - start) * progress;
-    const bool onFlight = layout.cell(from).tile == Tile::Flight || layout.cell(to).tile == Tile::Flight;
-    const int lowerFloor = std::min(from.level(), to.level());
-    const double pose[peopleStride]{
-        double(id), from.x + (to.x - from.x) * progress, from.y + (to.y - from.y) * progress, elevation,
-        double(agent.motion.heading), double(int(agent.state)), double(agent.traits.model), double(agent.traits.speed),
-        double(agent.moving()), double(lowerFloor), double(onFlight ? lowerFloor + 1 : lowerFloor)
-    };
-    std::copy_n(pose, peopleStride, row);
-    return lowerFloor;
-}
-
 static Status packActiveAgents(Run& run, val& snapshot) {
     const auto& sim = *run.sim;
+    const auto& layout = sim.layout();
     const int active = sim.agents().GetSize() - sim.rescued();
     if (active > INT_MAX / peopleStride) return Fail(ErrorCode::Overflow, "Снимок слишком велик.");
     if (auto sized = run.snapshot.Resize(active * peopleStride); !sized) return sized;
     run.floorCounts.Reset();
-    if (auto sized = run.floorCounts.Resize(sim.layout().floors()); !sized) return sized;
+    if (auto sized = run.floorCounts.Resize(layout.floors()); !sized) return sized;
 
-    int row = 0, moving = 0, waiting = 0;
+    int offset = 0, moving = 0, waiting = 0;
     for (int id = 0; id < sim.agents().GetSize(); ++id) {
         const auto& agent = sim.agents()[id];
         if (agent.metrics.evacuationTick >= 0) continue;
-        const int floor = writeAgentPose(&run.snapshot[row], id, agent, sim.layout());
+        const auto& transit = agent.motion.transit;
+        const Point from = layout.point(agent.motion.at);
+        const Point to = transit ? layout.point(transit->target) : from;
+        const double progress = transit ? 1. - double(transit->remaining) / transit->duration : 0.;
+        const double start = layout.elevation(from);
+        const double elevation = start + (layout.elevation(to) - start) * progress;
+        const bool onFlight = layout.cell(from).tile == Tile::Flight || layout.cell(to).tile == Tile::Flight;
+        const int floor = std::min(from.level(), to.level());
+        const double pose[peopleStride]{
+            double(id), from.x + (to.x - from.x) * progress, from.y + (to.y - from.y) * progress, elevation,
+            double(agent.motion.heading), double(int(agent.state)), double(agent.traits.model), double(agent.traits.speed),
+            double(agent.moving()), double(floor), double(floor + onFlight)
+        };
+        for (double value : pose) run.snapshot[offset++] = value;
         ++run.floorCounts[floor];
         moving += agent.moving();
         waiting += agent.state == State::Waiting || agent.state == State::AtPad;
-        row += peopleStride;
     }
     snapshot.set("people", copyBuffer(run.snapshot));
     snapshot.set("peopleStride", peopleStride);
@@ -158,7 +153,7 @@ class Session {
 
     val advance(int ticks) {
         if (!run.sim) return failure(missingScene);
-        if (run.sim->error()) return failure(*run.sim->error());
+        if (const auto& status = run.sim->status(); !status) return failure(status.error());
         if (auto result = advanceTimed(*run.sim, ticks, run.cpu); !result) {
             paused = true;
             return failure(result.error());
@@ -257,7 +252,7 @@ public:
     }
     val play(bool active) {
         if (!run.sim) return failure(missingScene);
-        if (active && run.sim->error()) return failure(*run.sim->error());
+        if (const auto& status = run.sim->status(); active && !status) return failure(status.error());
         paused = !active;
         return answer(val(active));
     }

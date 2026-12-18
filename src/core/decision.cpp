@@ -248,7 +248,6 @@ static Status selectGoal(Agent& a, const Candidate& choice, int tick, Cause why)
     intent.score = choice.value.score();
     c.cause = why;
     c.lastSearch = tick;
-    ++c.searches;
     c.loop = false;
     return {};
 }
@@ -295,7 +294,6 @@ static Status followDecision(Agent& a, const Decision& d, Cause why, SearchWorks
         return {};
     }
     if (chosen.kind == Goal::Scan) return {};
-    if (a.metrics.firstGoal < 0 && chosen.kind != Goal::Explore) a.metrics.firstGoal = d.tick;
     if (chosen.kind == Goal::Stair && chosen.key.at == d.here) {
         auto result = d.graph.ForEachOutgoing(d.here, [&](VertexId v, EdgeId edge) -> Status {
             if (d.k.recall(v).place != Place::Flight || n.next()) return {};

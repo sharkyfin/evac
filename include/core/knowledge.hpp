@@ -73,7 +73,7 @@ public:
     DynamicArray<UnreadSign> unreadSigns;
     LevelBelief level;
     int firstStair{-1}, firstExit{-1}, discoveries{}, lastProgress{};
-    bool stalled(int tick, int since = 0) const;
+    bool stalled(int tick) const;
     int64_t sightChecks{};
     int lastObservationTick{-1}, exits{};
     VertexId returnTo{-1}, lastExit{-1};

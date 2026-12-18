@@ -57,7 +57,7 @@ Result<Memory*> Knowledge::edit(VertexId v) {
 Result<Memory*> Knowledge::updateCell(VertexId v, std::optional<bool> blocked, int tick) {
     if (tick < 0 || tick >= Memory::never) return Fail(ErrorCode::OutOfRange, "Недопустимый такт наблюдения.");
     auto entry = edit(v);
-    if (!entry) return std::unexpected(entry.error());
+    if (!entry) return entry;
     auto& memory = **entry;
     if (!fullPlan && !memory.known) {
         memory.known = true;
@@ -245,8 +245,8 @@ Observation Memory::freshness(int tick) const {
     return tick - observed < 300 ? Observation::Current : Observation::Stale;
 }
 
-bool Knowledge::stalled(int tick, int since) const {
-    return tick - lastProgress >= 180 && tick - since >= 180;
+bool Knowledge::stalled(int tick) const {
+    return tick - std::max(0, lastProgress) >= 180;
 }
 
 void Knowledge::learned(int tick) { ++revision; lastFact = tick; }
