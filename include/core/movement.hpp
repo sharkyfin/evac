@@ -30,7 +30,7 @@ private:
     Status resolveIntent(const Intent&);
     bool reserveStairEntry(VertexId from, VertexId target);
     Result<std::optional<VertexId>> findSideStep(const Agent&) const;
-    bool needsSideStep(const Agent& agent, const Agent& occupant) const;
-    Status yieldPassage(Agent&, VertexId target, bool closedQueue = false);
+    bool queueStalled(const Agent& first) const;
+    Status yieldPassage(Agent&, VertexId target, bool stalled = false);
     Status handleOccupiedCell(Agent&, VertexId target, Agent& occupant);
 };

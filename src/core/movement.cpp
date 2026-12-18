@@ -11,8 +11,8 @@ static void waitForPassage(Agent& agent) {
     ++agent.metrics.conflicts;
 }
 
-static Status avoidTemporarily(Agent& agent, VertexId cell, int tick, int until) {
-    if (auto result = agent.knowledge.avoid(cell, until); !result) return result;
+static Status avoidTemporarily(Agent& agent, VertexId cell, int tick) {
+    if (auto result = agent.knowledge.avoid(cell, tick + 15); !result) return result;
     agent.navigation.invalidate(tick);
     return {};
 }
@@ -175,10 +175,10 @@ Result<std::optional<VertexId>> Movement::findSideStep(const Agent& agent) const
     return side;
 }
 
-Status Movement::yieldPassage(Agent& agent, VertexId target, bool closedQueue) {
+Status Movement::yieldPassage(Agent& agent, VertexId target, bool stalled) {
     ++stats.conflicts;
     if (telemetry) ++telemetry[target.Index()].conflicts;
-    if (closedQueue || building.tile(agent.motion.at) == Tile::Stair) {
+    if (stalled || building.tile(agent.motion.at) == Tile::Stair) {
         auto side = findSideStep(agent);
         if (!side) return std::unexpected(side.error());
         if (*side) {
@@ -191,25 +191,23 @@ Status Movement::yieldPassage(Agent& agent, VertexId target, bool closedQueue) {
     }
     const int blocked = agent.motion.blockedTicks;
     if (stair(building.tile(target)) && blocked > 12 && blocked % 25 == 0)
-        if (auto result = avoidTemporarily(agent, target, clock, clock + 15); !result) return result;
+        if (auto result = avoidTemporarily(agent, target, clock); !result) return result;
     waitForPassage(agent);
     return {};
 }
 
-bool Movement::needsSideStep(const Agent& agent, const Agent& occupant) const {
-    if (!occupant.navigation.next()) return true;
-    // Идём по очереди до свободной клетки или замыкания цепочки на самом агенте.
-    // Ограничение нужно, если впереди замкнулся чужой цикл.
-    const Agent* ahead = &occupant;
-    for (int i = 0; i < people.GetSize(); ++i) {
+bool Movement::queueStalled(const Agent& first) const {
+    // Уступить может и сосед затора. Достаточно проверить троих впереди.
+    const Agent* ahead = &first;
+    for (int i = 0; i < 3; ++i) {
+        if (ahead->moving() || ahead->motion.blockedTicks < 6) return false;
         const auto next = ahead->navigation.next();
-        if (!next || ahead->moving()) return false;
-        if (*next == agent.motion.at) return true;
+        if (!next) return true;
         const auto owner = world.cells[next->Index()].occupant;
         if (!owner) return false;
         ahead = &people[int(*owner)];
     }
-    return false;
+    return true;
 }
 
 Status Movement::handleOccupiedCell(Agent& agent, VertexId target, Agent& occupant) {
@@ -222,13 +220,13 @@ Status Movement::handleOccupiedCell(Agent& agent, VertexId target, Agent& occupa
         passage.drainUntil = clock + 150;
         if (from == Tile::Stair) return yieldPassage(agent, target);
         if (from == Tile::Flight && target != agent.motion.previous)
-            if (auto step = avoidTemporarily(agent, target, clock, clock + 15); !step) return step;
+            if (auto step = avoidTemporarily(agent, target, clock); !step) return step;
     }
     const int turn = clock + int(agent.id);
     const int blocked = agent.motion.blockedTicks;
     // Порог можно освободить шагом в коридор. На самом марше движение только вдоль пролёта.
-    if (!occupant.moving() && from != Tile::Flight && to != Tile::Flight && to != Tile::Pad &&
-        blocked >= 12 && turn % 7 == 0 && occupant.motion.blockedTicks >= 6 && needsSideStep(agent, occupant))
+    if (from != Tile::Flight && to != Tile::Flight && to != Tile::Pad &&
+        blocked >= 12 && turn % 7 == 0 && queueStalled(occupant))
         return yieldPassage(agent, target, true);
 
     ++stats.conflicts;

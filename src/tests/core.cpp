@@ -1246,16 +1246,16 @@ TEST(Events, FireSpreadsInWavesAndStopsAtClosedDoor) {
     ASSERT_TRUE(corridorResult) << corridorResult.error().message;
     const auto& corridor = *corridorResult;
     auto fireConfig = config();
-    fireConfig.alarmTick = 200;
+    fireConfig.alarmTick = 250;
     auto fire = Simulation::create(corridor, fireConfig);
     ASSERT_TRUE(fire);
     ASSERT_TRUE(fire->schedule({0, EventType::Block, VertexId(4)}));
     ASSERT_TRUE(fire->schedule({0, EventType::Ignite, VertexId(3)}));
-    while (fire->tick() <= 180) {
+    while (fire->tick() <= 225) {
         ASSERT_TRUE(fire->step());
         ASSERT_NO_FATAL_FAILURE(expectOccupancyInvariants(*fire));
-        if (fire->tick() == 60) ASSERT_FALSE(fire->state().cells[2].fire);
-        if (fire->tick() == 61) ASSERT_TRUE(fire->state().cells[2].fire && !fire->state().cells[1].fire);
+        if (fire->tick() == 75) ASSERT_FALSE(fire->state().cells[2].fire);
+        if (fire->tick() == 76) ASSERT_TRUE(fire->state().cells[2].fire && !fire->state().cells[1].fire);
     }
     ASSERT_TRUE(fire->state().cells[0].fire);
     ASSERT_TRUE(!fire->state().cells[4].fire && !fire->state().cells[5].smoke);
@@ -1271,7 +1271,7 @@ TEST(Events, FireSpreadsUpOpenStairIntoNextFloor) {
     const auto upper = b->cell(landing).vertex;
     const auto corridor = b->cell({landing.x + 1, landing.y, landing.floor}).vertex;
 
-    for (int openAt : {0, 620, -1}) {
+    for (int openAt : {0, 775, -1}) {
         SCOPED_TRACE(openAt);
         WorldState world;
         ASSERT_TRUE(world.initialize(*b));
@@ -1279,10 +1279,10 @@ TEST(Events, FireSpreadsUpOpenStairIntoNextFloor) {
         ASSERT_TRUE(schedule.add(*b, 0, {0, EventType::Ignite, origin, 1}));
         if (openAt != 0) ASSERT_TRUE(schedule.add(*b, 0, {0, EventType::CloseStairs, upper}));
         if (openAt > 0) ASSERT_TRUE(schedule.add(*b, 0, {openAt, EventType::OpenStairs, upper}));
-        for (int tick = 0; tick <= 740; ++tick) {
+        for (int tick = 0; tick <= 925; ++tick) {
             while (auto event = schedule.takeDue(tick))
                 ASSERT_TRUE(applyHazard(*b, world, schedule, *event));
-            if (tick == 40) {
+            if (tick == 50) {
                 EXPECT_TRUE(world.cells[flight.Index()].fire);
                 EXPECT_FALSE(world.cells[upper.Index()].fire);
             }
@@ -1818,12 +1818,12 @@ TEST(Evacuation, StrangersQueueWithoutFollowingEachOtherInCircles) {
     for (int i = 0; i < cfg.people; ++i) EXPECT_EQ(sim->agents()[i].metrics.cycles, 0);
 }
 
-TEST(Movement, OnlyAClosedQueueNeedsASideStep) {
+TEST(Movement, YieldsToCyclesAtTheFrontOrInsideTheQueue) {
     auto b = fixture(4, 2, "...E" "....");
     ASSERT_TRUE(b);
-    for (bool closed : {false, true}) {
-        // The last person either has room ahead or wants the first person's cell.
-        const int queue[] = {1, 2, 6, 5, closed ? 1 : 4};
+    for (int lastTarget : {4, 1, 6}) {
+        // Свободный выход из очереди, общий цикл или встречная пара впереди.
+        const int queue[] = {1, 2, 6, 5, lastTarget};
         WorldState world;
         ASSERT_TRUE(world.initialize(*b));
         world.alarm = true;
@@ -1850,7 +1850,7 @@ TEST(Movement, OnlyAClosedQueueNeedsASideStep) {
         auto cfg = config(4);
         Movement movement{*b, cfg, world, people, stats, 259};
         ASSERT_TRUE(movement.resolveIntents(intents));
-        if (closed) {
+        if (lastTarget != 4) {
             EXPECT_EQ(people[0].destination(), VertexId(0));
             EXPECT_EQ(world.cells[1].occupant, AgentId(0));
         } else {

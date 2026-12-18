@@ -3,7 +3,7 @@
 #include <cstdlib>
 #include <span>
 
-constexpr int fireInterval = 60, stairFireInterval = 40, smokeInterval = 8, maxWaves = 5, maxEventTick = 100000;
+constexpr int fireInterval = 75, stairFireInterval = 50, smokeInterval = 8, maxWaves = 5, maxEventTick = 100000;
 
 Status validateTarget(EventType type, const Cell& cell) {
     const auto tile = cell.tile;
