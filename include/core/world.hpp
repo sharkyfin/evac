@@ -35,9 +35,9 @@ struct Point {
     int x{}, y{};
     FloorId floor{};
     constexpr Point() = default;
-    constexpr Point(int x, int y, FloorId f);
-    constexpr Point(int x, int y, int f);
-    constexpr int level() const;
+    constexpr Point(int x, int y, FloorId f) : x(x), y(y), floor(f) {}
+    constexpr Point(int x, int y, int f) : Point(x, y, FloorId(f)) {}
+    constexpr int level() const { return static_cast<int>(floor); }
 };
 enum class PassageId : int {};
 
@@ -62,10 +62,20 @@ struct Stairwell {
     static constexpr int run = 5, risers = 4 * run;
     static constexpr double floorHeight = 5.; // Три метра в координатах сетки по 0,6 м.
     Point at(int lane, int depth, int floor) const;
-    void forEachStep(int floor, auto visit) const;
+    // Два встречных пролёта и общая поворотная площадка.
+    void forEachStep(int floor, auto visit) const {
+        for (int d = 1; d <= run; ++d) {
+            visit(at(-1, d, floor), 2 * d - 1);
+            visit(at(1, d, floor), risers - (2 * d - 1));
+        }
+        for (int lane = -1; lane <= 1; ++lane) visit(at(lane, run + 1, floor), risers / 2);
+    }
 };
-constexpr bool stair(Tile t);
-constexpr bool solid(Tile t);
+constexpr bool stair(Tile t) { return t == Tile::Stair || t == Tile::Flight; }
+constexpr bool solid(Tile t) {
+    return t == Tile::Void || t == Tile::Helipad || (t >= Tile::LabBench && t <= Tile::Counter) ||
+           (t >= Tile::Wall && t <= Tile::Plant) || (t >= Tile::Sofa && t <= Tile::Shaft);
+}
 constexpr bool exitTile(Tile t) { return t == Tile::Exit || t == Tile::Pad; }
 enum class FloorRole { Interior, Underground, Entrance, Roof };
 struct Floor {
@@ -125,11 +135,6 @@ inline constexpr Archetype archetypes[]{
 
 constexpr bool validMap(Map map) { return unsigned(map) < std::size(archetypes); }
 
-struct GenerationConfig {
-    Map map{Map::Evolution};
-    uint32_t seed{42};
-    int width{}, height{};
-};
 // Планировка принадлежит редактору до построения графа.
 struct Layout {
     Map map{};
@@ -145,6 +150,8 @@ struct Layout {
     int index(Point p) const;
     bool inside(Point p) const;
 };
+
+struct GenerationConfig;
 
 // Копирование дескриптора продлевает жизнь общей топологии.
 class Building {
@@ -192,8 +199,7 @@ public:
 // Проводит рёбра только через соседние доступные клетки и верхние пороги лестничных маршей.
 // Принимает ещё не индексированную планировку, возвращает проверенную связную топологию.
 [[nodiscard]] Result<Building> materialize(const Layout& layout);
-[[nodiscard]] Result<Building> generate(Map map, uint32_t seed);
-[[nodiscard]] Result<Building> generate(GenerationConfig);
+
 struct Distribution { int mean, deviation, minimum, maximum; };
 inline constexpr Distribution viewDistance{24, 4, 12, 36}, viewAngle{190, 10, 160, 210};
 inline constexpr Distribution walkingSpeed{134, 26, 60, 210}, recognitionPercent{100, 12, 65, 130};
@@ -230,5 +236,3 @@ struct Config {
 [[nodiscard]] Status validate(const Config& c);
 // Выбор по ключу не расходует последовательности генерации событий и населения.
 uint32_t deterministicRoll(uint32_t seed, int tick, int id);
-
-#include "core/world_geometry.cpp"

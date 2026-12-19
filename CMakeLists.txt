@@ -13,7 +13,7 @@ if(NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE AND NOT DEFINED CMAKE_
   endif()
 endif()
 
-# Файлы с обобщёнными шаблонами и constexpr-определениями подключаются из заголовков.
+# Шаблонные реализации из src/libs подключаются через заголовки библиотеки.
 add_library(evac_core
   src/libs/GraphRandom.cpp
   src/libs/core/Result.cpp
@@ -28,7 +28,7 @@ add_library(evac_core
   src/core/events.cpp
   src/core/knowledge.cpp
   src/core/perception.cpp
-  src/core/routing.cpp
+  src/core/navigation.cpp
   src/core/cognition.cpp
   src/core/decision.cpp
   src/core/movement.cpp

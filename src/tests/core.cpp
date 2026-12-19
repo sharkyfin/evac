@@ -1,5 +1,7 @@
 #include <array>
 #include "app/experiment.hpp"
+#include "core/decision.hpp"
+#include "core/generation.hpp"
 #include "core/perception.hpp"
 #include "libs/algorithms/ShortestPath.hpp"
 #include "libs/algorithms/Traversal.hpp"

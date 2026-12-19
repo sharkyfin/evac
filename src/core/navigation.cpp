@@ -1,4 +1,6 @@
 #include "core/navigation.hpp"
+#include "core/decision.hpp"
+#include <climits>
 #include <tuple>
 
 struct Step {
@@ -285,5 +287,3 @@ SearchTrace* SearchWorkspace::beginSearch(AgentId id, int tick, Counters& stats,
     trace.search.begin(tick, kind);
     return &trace.search;
 }
-
-int Penalties::sum() const { return risk + queue + stale; }

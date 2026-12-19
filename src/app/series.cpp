@@ -1,4 +1,5 @@
 #include "app/experiment.hpp"
+#include "core/generation.hpp"
 #include <fstream>
 #include <ctime>
 #include <string_view>

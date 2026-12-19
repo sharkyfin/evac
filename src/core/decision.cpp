@@ -1,6 +1,7 @@
-#include "core/navigation.hpp"
+#include "core/decision.hpp"
 #include <algorithm>
 #include <bit>
+#include <climits>
 #include <cstdlib>
 
 Penalties perceivedPenalty(const Memory& m, int tick, int waiting) {

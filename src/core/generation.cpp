@@ -1,4 +1,4 @@
-#include "core/world.hpp"
+#include "core/generation.hpp"
 #include "libs/GraphRandom.hpp"
 #include <algorithm>
 

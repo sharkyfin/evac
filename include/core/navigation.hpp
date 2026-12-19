@@ -4,7 +4,7 @@
 #include "core/diagnostics.hpp"
 #include "libs/algorithms/ShortestPath.hpp"
 #include "libs/algorithms/Traversal.hpp"
-#include <climits>
+#include <ctime>
 
 // Маршрутизатор видит лишь подтверждённые вершины и рёбра.
 class KnownGraph {
@@ -22,11 +22,16 @@ public:
     [[nodiscard]] Result<const int*> EdgeData(EdgeId e) const;
     bool passable(VertexId v) const;
     bool blocked(const NavigationState& route) const;
-    template <class F> [[nodiscard]] Status ForEachOutgoing(VertexId v, F&& visit) const;
-};
-struct Penalties {
-    int risk{}, queue{}, stale{};
-    int sum() const;
+    template <class F>
+    [[nodiscard]] Status ForEachOutgoing(VertexId v, F&& visit) const {
+        if (!v.Fits(VertexCount())) return Fail(ErrorCode::OutOfRange, "Вершина с таким ID отсутствует.");
+        if (!memory.knows(v)) return {};
+        return graph().ForEachOutgoing(v, [&](VertexId n, EdgeId e) -> Status {
+            if (!memory.knows(e) || !passable(n)) return {};
+            if (stayOnFloor && memory.recall(n).place == Place::Flight) return {};
+            return visit(n, e);
+        });
+    }
 };
 struct PathContext {
     int levelDelta{};
@@ -43,12 +48,14 @@ struct SearchWorkspace {
     SearchTrace* beginSearch(AgentId id, int tick, Counters&, SearchKind kind = SearchKind::Dijkstra);
 
     template <class Search>
-    auto measure(Counters& stats, Search run);
+    auto measure(Counters& stats, Search run) {
+        if (!profile) return run();
+        const auto start = std::clock();
+        auto result = run();
+        stats.searchMs += 1000. * (std::clock() - start) / CLOCKS_PER_SEC;
+        return result;
+    }
 };
-Penalties perceivedPenalty(const Memory&, int tick, int waiting);
-[[nodiscard]] Status planCognitive(Agent&, int tick, Counters&, SearchWorkspace&);
 [[nodiscard]] Status continueFlight(Agent&, const KnownGraph&);
 [[nodiscard]] Status planRoute(Agent&, bool alarm, int tick, Counters&, SearchWorkspace&,
                                Strategy strategy = Config::defaultStrategy);
-
-#include "core/navigation_templates.cpp"
