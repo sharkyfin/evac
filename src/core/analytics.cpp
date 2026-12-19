@@ -13,6 +13,7 @@ Metrics measure(const Simulation& s) {
         m.discoveries += a.knowledge.discoveries;
         m.sightChecks += a.knowledge.sightChecks;
         m.memoryPages += a.knowledge.allocatedPages();
+        // До тревоги люди тоже ходят по зданию. Отсчёт времени эвакуации начинается с самой тревоги.
         if (a.metrics.evacuationTick >= 0) {
             int elapsed = a.metrics.evacuationTick - s.state().alarmAt;
             ++m.evacuated;

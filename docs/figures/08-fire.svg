@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="930" viewBox="0 0 960 930" role="img" aria-labelledby="title description" xml:lang="ru">
+<title id="title">Как распространяется пожар</title>
+<desc id="description">У огня и дыма разные интервалы. Дым распространяется ограниченным числом волн. В каждой новой горящей клетке планируется следующее событие распространения.</desc>
+<style>
+text{font-family:Arial,"Liberation Sans",sans-serif;font-size:19px;fill:#55595e;text-anchor:middle}
+.title,.head{font-weight:700;fill:#151618}.title{font-size:26px}.head{font-size:23px}
+.tag,.label{font-weight:600}.tag{font-size:16px;letter-spacing:1.6px}.label{font-size:18px}
+</style>
+<rect x="1" y="1" width="958" height="928" rx="22" fill="#fcfcfc" stroke="#dedfe1" stroke-width="2"/>
+<text x="28" y="52" class="title" style="text-anchor:start">Как распространяется пожар</text>
+<text x="932" y="49" class="tag" style="text-anchor:end">EVAC   /   08</text>
+<path d="M28 66H932" fill="none" stroke="#e1e2e4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="82" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="119" class="head">Ignite</text><text x="480" y="150">В заданный момент загорается клетка здания</text></g>
+<path d="M480 181V203m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="212" width="912" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="249" class="head">igniteCell()</text><text x="480" y="280">Отметить огонь в WorldState и запустить распространение дыма и огня</text></g>
+<path d="M480 307V319M246 319H714" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M246 319V360m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="219.4" y="323" width="53.2" height="24" rx="7" fill="#fcfcfc"/>
+<text x="246" y="342" class="label">Дым</text>
+<path d="M714 319V360m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="677" y="323" width="74" height="24" rx="7" fill="#fcfcfc"/>
+<text x="714" y="342" class="label">Огонь</text>
+<g><rect x="24" y="368" width="444" height="116" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="246" y="405.5" class="head">releaseSmoke()</text><text x="246" y="436.5">До следующей волны дыма</text><text x="246" y="461.5">проходит 0,8 секунды</text></g>
+<g><rect x="492" y="368" width="444" height="116" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="714" y="405.5" class="head">continueFire()</text><text x="714" y="436.5">На этаже задержка составляет 7,5 с,</text><text x="714" y="461.5">на лестнице — 5 с</text></g>
+<path d="M246 493V515m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M714 493V515m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="524" width="444" height="116" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="246" y="561.5" class="head">SmokeWave</text><text x="246" y="592.5">Каждый переход уменьшает</text><text x="246" y="617.5">число оставшихся волн</text></g>
+<g><rect x="492" y="524" width="444" height="116" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="714" y="561.5" class="head">spreadFire()</text><text x="714" y="592.5">Если очаг горит, проверить соседей</text><text x="714" y="617.5">и зажечь доступные клетки</text></g>
+<path d="M246 656H714" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M246 645V656" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M714 645V656" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M480 656V678m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="686" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="723" class="head">Закрытая дверь или препятствие</text><text x="480" y="754">Останавливают обе волны. Временный запрет доступа действует только на людей.</text></g>
+<path d="M480 785V807m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="816" width="912" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="853" class="head">resumeFire()</text><text x="480" y="884">После открытия прохода проверить, есть ли поблизости действующий очаг</text></g>
+</svg>

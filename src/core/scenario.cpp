@@ -39,6 +39,8 @@ Result<Scenario> Scenario::assemble(const Building& b, Config c, const DynamicAr
 Status Scenario::prepareArrivals() {
     auto arrivals = PrepareBfs(building.graph().VertexCount());
     if (!arrivals) return std::unexpected(arrivals.error());
+    // Начинаем обход в ширину сразу от всех входов. Одного обхода хватит, чтобы
+    // для любой стартовой точки восстановить кратчайший по числу шагов путь назад.
     int entrances = 0;
     for (int i = 0; i < building.cells().GetSize(); ++i) {
         const auto& cell = building.cells()[i];
@@ -69,6 +71,8 @@ Status Scenario::recallArrival(Agent& agent) const {
         if (sign && sign->street) {
             agent.knowledge.level.read(sign->number, true, LevelSource::Prior);
             agent.knowledge.level.crossed(knownLevels);
+            // Разница этажей помогла восстановить номер стартового этажа. В самом
+            // прогоне агент ещё никуда не поднимался и не спускался.
             agent.knowledge.level.relative = 0;
         }
         return agent.knowledge.recognizeExit(cursor);
@@ -96,6 +100,8 @@ Status Scenario::generateEvents(const DynamicArray<VertexId>& places) {
     for (int tick = config.alarmTick + settings.interval / 4; tick < config.limit; tick += settings.interval) {
         auto roll = rng.Index(100);
         if (!roll) return std::unexpected(roll.error());
+        // При включённых происшествиях первый интервал даёт очаг пожара.
+        // Со следующего интервала вероятность решает, случится ли что-то ещё.
         if (!firstIncident && *roll >= settings.probability) continue;
         const int choice = int((rng.Next() >> 16) % (typeCount - 1));
         const int type = firstIncident ? 0 : choice + 1;
@@ -142,7 +148,8 @@ static Traits sampleTraits(GraphRandom& rng, const Config& cfg, int id) {
     const auto roll = deterministicRoll(cfg.seed ^ 0x3d7ab91u, 0, id);
     traits.rememberedSteps = profile.minSteps + (roll >> 8) % (1u + profile.maxSteps - profile.minSteps);
 
-    // Фиксированный расход основной последовательности сохраняет спавны и роли.
+    // Подбор скорости или дальности зрения может потребовать нескольких попыток.
+    // Отдельные последовательности не дают этим попыткам изменить места и профили следующих людей.
     GraphRandom walking(deterministicRoll(rng.Next(), 1, id));
     GraphRandom sight(deterministicRoll(rng.Next(), 2, id));
     GraphRandom reading(deterministicRoll(rng.Next(), 3, id));
@@ -165,6 +172,7 @@ Status Scenario::generatePopulation(DynamicArray<VertexId>& places) {
     for (int i = 0; i < config.people; ++i) {
         auto slot = rng.Index(places.GetSize() - i);
         if (!slot) return std::unexpected(slot.error());
+        // Все места левее текущего уже заняты. Выбор из оставшейся части исключает совпадения.
         Swap(places[i], places[i + *slot]);
         const int heading = int(rng.Next() >> 30);
         roster[i] = {places[i], heading, sampleTraits(rng, config, i)};

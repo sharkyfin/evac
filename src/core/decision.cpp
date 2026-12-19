@@ -7,6 +7,8 @@
 Penalties perceivedPenalty(const Memory& m, int tick, int waiting) {
     if (m.observed == Memory::never) return {};
     const int age = tick - m.observed;
+    // В модели очередь меняется быстрее, чем рассеивается дым. Занятость учитываем
+    // лишь две секунды, а старые сведения об опасности сохраняют часть веса.
     const bool stale = m.freshness(tick) == Observation::Stale;
     return {m.smoke * (stale ? 5 : 24),
             m.occupied && age <= 20 ? 8 + std::min(waiting, 30) : 0,
@@ -30,12 +32,15 @@ static Reason reasonFor(Goal goal) {
     }
 }
 
+// Храним несколько лучших вариантов по ходу поиска. Для выбора цели не нужно
+// собирать и сортировать все достижимые вершины здания.
 struct Ranking {
     Candidate best[Cognition::choiceLimit];
     int count{};
 
     void offer(Candidate candidate) {
-        // A confirmed exit wins lexicographically. Equal utility keeps stable settlement order.
+        // Достижимый выход важнее любой разведки. При равных баллах остальных целей
+        // сохраняем порядок, в котором их нашёл алгоритм Дейкстры.
         int pos = 0;
         if (candidate.kind != Goal::Exit)
             while (pos < count && best[pos].value.score() >= candidate.value.score()) ++pos;
@@ -46,7 +51,8 @@ struct Ranking {
     }
 };
 
-// All scores are in tenths of a second. Only the relative level along confirmed stairs is propagated.
+// В бункере путь на улицу может вести вверх. Сравниваем, на сколько этажей приблизимся
+// к улице за весь путь, включая лестницу, на которую только собираемся ступить.
 static int floorValue(const LevelBelief& belief, int delta, int direction) {
     if (!belief.level) return direction ? 100 : -30 * std::abs(delta);
     const int gap = belief.street.value_or(LevelBelief::streetPrior) - *belief.level;
@@ -54,6 +60,8 @@ static int floorValue(const LevelBelief& belief, int delta, int direction) {
     return std::clamp(change, -2, 2) * (belief.street ? 380 : 310);
 }
 
+// Один поиск глазами конкретного агента. Пока сравниваем варианты, его память
+// и прежняя цель остаются неизменными.
 struct Decision {
     const Agent& a;
     const Knowledge& k;
@@ -75,6 +83,8 @@ struct Decision {
     }
     int weight(VertexId to, int base) const {
         const int speed = std::max(1, a.traits.speed ? a.traits.speed : walkingSpeed.mean);
+        // Длина ребра в дециметрах, скорость в см/с. Округляем вверх до целого такта,
+        // как при реальном шаге, и только потом прибавляем штрафы.
         const auto cost = (int64_t(base) * 100 + speed - 1) / speed + penalty(to).sum();
         return cost < 0 || cost > INT_MAX ? -1 : int(cost);
     }
@@ -90,6 +100,8 @@ struct Decision {
                int cost, int evidence, int gain = 0, int level = 0) {
         const auto* branch = key.direction ? mind.branches.find(key) : nullptr;
         if (branch && !branch->available(tick, k.localRevision(key.at))) {
+            // Уже проверенный сектор иногда стоит открыть заново. Например, вернулся свет
+            // или с указателя стало понятно, что эта лестница ведёт к улице.
             const bool betterSight = kind == Goal::Scan && (k.sight > branch->sight || (branch->dark && !k.dark));
             const bool usefulStair = kind == Goal::Stair && k.news == Cue::Stair &&
                 k.level.source == LevelSource::Observed && m.stairDirection() == k.level.towardsStreet();
@@ -107,6 +119,8 @@ struct Decision {
         ranking.offer(candidate);
     }
 
+    // Идём до знакомой точки, из которой можно узнать что-то новое. Если уже стоим
+    // в ней, достаточно повернуть голову. За пределы известного графа путь не строим.
     void boundary(VertexId v, const Memory& m, const PathContext& path, int cost) {
         if (!k.needsScan(v, tick)) return;
         const int mask = int(m.unseenDirections());
@@ -128,6 +142,8 @@ struct Decision {
     }
 
     void consider(VertexId v, const Memory& m, const PathContext& path, int cost) {
+        // К этому моменту стоимость пути до вершины окончательна. Первый доступный
+        // выход уже самый дешёвый с учётом риска и очередей, поиск можно завершить.
         if (v != here && a.motion.canUseExit(m, tick)) {
             offer(Goal::Exit, {v}, m, path, cost, 1000);
             done = true;
@@ -154,6 +170,8 @@ struct Decision {
 
     bool hasDestination() const { return k.exits || graph.passable(k.returnTo); }
 
+    // Ограничиваем число обработанных вершин за один поиск. Если местной разведки
+    // не хватило, следующая попытка сможет охватить большую часть здания.
     int budget() const {
         int base = k.firstStair >= 0 ? floorBudget : localBudget;
         if (hasDestination()) base = goalBudget;
@@ -173,6 +191,8 @@ static Status searchCandidates(Decision& d, Counters& stats, SearchWorkspace& wo
     auto* trace = workspace.beginSearch(d.a.id, d.tick, stats);
     const int limit = d.budget();
     auto weight = [&](VertexId, VertexId to, EdgeId, int base) { return d.weight(to, base); };
+    // Один обход даёт и стоимость пути, и набор целей. Когда доходим до вершины,
+    // путь к её предшественнику уже известен, так что достаточно учесть последний шаг.
     auto record = [&](VertexId v, int cost, Predecessor pred) -> Status {
         ++stats.settled;
         ++d.settled;
@@ -194,6 +214,8 @@ static Status searchCandidates(Decision& d, Counters& stats, SearchWorkspace& wo
     });
 }
 
+// Новый выход или перекрытый путь требуют решения сразу. Краткую остановку
+// в очереди можно переждать, иначе агент менял бы путь при каждом заторе.
 static std::optional<Cause> reconsider(const Agent& a, int tick) {
     const auto& c = a.cognition;
     const auto& k = a.knowledge;
@@ -241,6 +263,7 @@ static Status selectGoal(Agent& a, const Candidate& choice, int tick, Cause why)
     auto& c = a.cognition;
     auto& intent = c.intent;
     const auto& k = a.knowledge;
+    // Новый путь к прежней цели не считается ещё одной попыткой проверить этот сектор.
     if (intent.kind != choice.kind || intent.key != choice.key) {
         c.finish(Outcome::Superseded, k, tick);
         if (auto noted = recordAttempt(a, choice.key, 0); !noted) return noted;
@@ -253,7 +276,8 @@ static Status selectGoal(Agent& a, const Candidate& choice, int tick, Cause why)
     return {};
 }
 
-// Суммарная стоимость уже найдена Дейкстрой. Разбивка нужна только инспектору.
+// Инспектор показывает время ходьбы и штрафы отдельно. Вычитаем штрафы из полной
+// стоимости пути при разборе, иначе они дважды уменьшат итоговый балл.
 static Status recordDecision(const Decision& d, SearchWorkspace& workspace, const Path& chosen) {
     auto& trace = workspace.trace;
     if (trace.agent != int(d.a.id)) return {};
@@ -314,6 +338,8 @@ static Status finishCrossing(Agent& a, int tick) {
     const auto landing = a.motion.at;
     const bool returned = c.intent.key.at == landing;
     c.finish(returned ? Outcome::Returned : Outcome::Reached, k, tick);
+    // После успешного перехода помечаем обратное направление, чтобы агент
+    // сразу же не выбрал ту же лестницу и не вернулся на исходный этаж.
     if (returned) return {};
     return recordAttempt(a, Sector::stairs(landing, k.recall(landing).stairDirection()), Branch::exhausted);
 }

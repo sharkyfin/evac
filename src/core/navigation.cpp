@@ -8,7 +8,8 @@ struct Step {
     EdgeId edge;
 };
 
-// До тревоги и при локальной разведке Reactive применяется одно правило шага.
+// При обычной прогулке и локальной разведке сначала выбираем, где меньше дыма.
+// К следующему критерию в кортеже переходим только при равенстве предыдущих.
 static auto walkingPreference(const Agent& agent, const KnownGraph& graph, VertexId neighbor, int tick) {
     const auto memory = agent.knowledge.recall(neighbor);
     const int smoke = memory.freshness(tick) == Observation::Current ? memory.smoke : 0;
@@ -64,6 +65,7 @@ static Status planRoutineWalk(Agent& agent, int tick, Counters& stats) {
     return chooseNeighbor(agent, graph, tick);
 }
 
+// На марше идём вперёд, пока это возможно. Путь назад оставляем на случай перекрытия.
 Status continueFlight(Agent& agent, const KnownGraph& graph) {
     const auto at = agent.motion.at;
     std::optional<Step> step;
@@ -152,7 +154,8 @@ static Status findWaypoint(Agent& a, int tick, Counters& stats, SearchWorkspace&
         if (leaving && m.place == Place::Door && v != a.motion.previous)
             best.offer(v, Priority::Door, Reason::Door);
 
-        // BFS находит ближайший ориентир. Для подхода к выходу сравниваем все точки обзора.
+        // Обход в ширину первым находит ближайший подходящий ориентир. Если выход
+        // уже замечен, но путь к нему неизвестен, ищем точку для осмотра ближе к выходу.
         if (!approaching) return best.priority >= wanted;
         if (!k.needsScan(v, tick)) return false;
         const int remaining = graph.distanceSquared(v, k.lastExit);
@@ -215,6 +218,8 @@ static Status planReactive(Agent& a, int tick, Counters& stats, SearchWorkspace&
     }
     if (route.next()) route.invalidate(tick);
     const bool arrived = route.target() == a.motion.at;
+    // Между полными поисками можно пройти через дверь или выбрать соседа на месте.
+    // Новые сведения об опасности позволяют пересмотреть путь раньше срока.
     const bool review = tick >= route.nextGoalSearch || k.news != Cue::None || k.hazardsChanged ||
                         (arrived && route.routeReason() != Reason::LocalStep);
     route.clear();
@@ -274,6 +279,7 @@ bool KnownGraph::blocked(const NavigationState& route) const {
     const auto& vertices = route.path().vertices;
     for (int i = route.cursor(); i < vertices.GetCount(); ++i) {
         if (!passable(vertices[i])) return true;
+        // Ближайший шаг проверяем всегда, остальной путь только при изменении проходимости.
         if (!memory.hazardsChanged) break;
     }
     return false;

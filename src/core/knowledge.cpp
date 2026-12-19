@@ -22,12 +22,15 @@ bool Knowledge::knows(EdgeId e) const {
 bool Knowledge::passable(VertexId v, int tick) const {
     if (!v.Fits(vertices)) return false;
     const auto& memory = nodes.read(v.Index());
+    // Через 30 секунд сведения о перекрытии устаревают. Поиск снова может предложить
+    // этот проход, а перед шагом система движения проверит его фактическое состояние.
     return (fullPlan || memory.known) && memory.avoidUntil <= tick &&
            !(memory.forbidden && memory.freshness(tick) == Observation::Current);
 }
 Status Knowledge::learn(EdgeId e) {
     if (knows(e)) return {};
     if (!e.Fits(links)) return Fail(ErrorCode::OutOfRange, "Неизвестное ребро.");
+    // Знакомство с одной стороной двери ещё не раскрывает комнату за ней.
     const auto ends = layout->graph().Endpoints(e);
     if (!ends || !knows((**ends).from) || !knows((**ends).to))
         return Fail(ErrorCode::NotFound, "Концы ребра ещё неизвестны.");
@@ -64,6 +67,8 @@ Result<Memory*> Knowledge::updateCell(VertexId v, std::optional<bool> blocked, i
         ++discoveries;
         mapDiscovery(tick);
     }
+    // Пустое значение означает, что известна лишь сама клетка. Явное false подтверждает
+    // свободный проход и обновляет время наблюдения наравне с обнаруженной преградой.
     if (blocked) {
         const bool changed = (memory.forbidden && memory.freshness(tick) == Observation::Current) != *blocked;
         hazardsChanged |= changed;
@@ -140,6 +145,8 @@ Status Knowledge::inspect(VertexId v, uint8_t directions) {
     return {};
 }
 Status Knowledge::readLandmark(int id, const Landmark& sign) {
+    // Повторно прочитанная табличка тоже уточняет этаж. Проверяем дубликат уже после
+    // поправки, чтобы не засчитать знакомую надпись как новое открытие.
     const auto previous = level.towardsStreet();
     level.read(sign.number, sign.street);
     if (sign.streetReference) {
@@ -257,6 +264,8 @@ void Knowledge::mapDiscovery(int tick) {
     if (tick >= 0) lastProgress = tick;
 }
 
+// Здесь важны только изменения в самой точке. Новая комната в другом крыле
+// не даёт повода снова обходить уже проверенные тупики.
 int Knowledge::localRevision(VertexId v) const {
     const auto m = recall(v);
     return (m.stairDirection() ? 0 : m.inspected) | (int(m.place) << 4) | (m.smoke << 8) | (m.forbidden << 10) | (m.exit << 11);

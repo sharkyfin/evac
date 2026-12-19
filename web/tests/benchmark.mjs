@@ -1,9 +1,9 @@
-// Run on a blank document on the app origin so that rendering does not enter the timing.
+// Открываем пустую страницу на том же домене и порту, чтобы отрисовка не влияла на замеры.
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 
-// EVAC exports a header and one row of comma-free fields for a single run.
+// Для одного прогона получаем заголовок и строку значений. Внутри самих полей запятых нет.
 function simulationResult(csv) {
   const rows = csv.trim().split(/\r?\n/);
   assert.equal(rows.length, 2);

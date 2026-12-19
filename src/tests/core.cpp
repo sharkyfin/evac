@@ -2171,7 +2171,7 @@ TEST(Cognitive, EqualObservationsGiveEqualUtilityAndFullPathDespiteHiddenDiffere
 }
 
 TEST(Cognitive, RingAndNestedCulDeSacsReachTheSideBranch) {
-    // The only spawn is marked with a dot. The long perimeter has nested dead ends.
+    // Точка отмечает единственное место старта. От длинного обходного пути ответвляются тупики с развилками.
     for (const char* maze : {
         ".DDDDDDDDDDDDDDDDDDDD"
         "D###################D"
@@ -2500,7 +2500,7 @@ TEST(Cognitive, ReturningToTheEntryLandingDoesNotIncrementRelativeLevel) {
 }
 
 TEST(Cognitive, AlternativeLandingAndReopenedOnlyPassageStayReachable) {
-    // Abstract observed landing labels. Physical traversal is exercised on stairFixture.
+    // Здесь важны только сведения с табличек на площадках. Сам переход по лестнице проверяем на stairFixture.
     auto b = fixture(7, 1, "......E");
     ASSERT_TRUE(b);
     Agent a;

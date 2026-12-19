@@ -6,12 +6,13 @@
 #include "libs/algorithms/Traversal.hpp"
 #include <ctime>
 
-// Маршрутизатор видит лишь подтверждённые вершины и рёбра.
+// Поиск использует общую нумерацию вершин здания, но обходит только знакомые агенту
+// проходы. Так можно строить пути по личной карте без копирования графа.
 class KnownGraph {
     const GridGraph& graph() const;
     const Knowledge& memory;
     int tick;
-    bool stayOnFloor;
+    bool stayOnFloor; // при поиске на этаже можно дойти до лестницы, но нельзя войти на марш
 
 public:
     KnownGraph(const Knowledge& k, int t = 0, bool local = false);
@@ -33,11 +34,17 @@ public:
         });
     }
 };
+
+// Эти признаки относятся ко всему пути до вершины. Смена предшественника может
+// изменить их даже при той же конечной точке.
 struct PathContext {
-    int levelDelta{};
-    uint8_t fork{};
-    bool turnsBack{};
+    int levelDelta{}; // суммарное смещение по этажам через знакомые лестницы
+    uint8_t fork{}; // чем свежее воспоминание о развилке на пути, тем выше балл
+    bool turnsBack{}; // первый шаг ведёт в клетку, откуда агент только что пришёл
 };
+
+// Агенты планируют по очереди и используют одни и те же рабочие массивы.
+// Извлекаем путь до следующего поиска, пока тот не перезаписал предшественников.
 struct SearchWorkspace {
     DynamicArray<PathContext> context;
     BfsWorkspace bfs;
@@ -57,5 +64,8 @@ struct SearchWorkspace {
     }
 };
 [[nodiscard]] Status continueFlight(Agent&, const KnownGraph&);
+
+// Выбирает дальнейшее действие. Успех без следующей вершины допустим, когда агент
+// решил осмотреться или подождать. Возможность самого шага проверяется позже.
 [[nodiscard]] Status planRoute(Agent&, bool alarm, int tick, Counters&, SearchWorkspace&,
                                Strategy strategy = Config::defaultStrategy);

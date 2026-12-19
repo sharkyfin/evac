@@ -5,7 +5,7 @@
 class ControlBlock {
 private:
     int strongCount = 1;
-    // One weak reference keeps the block alive until the deleter returns.
+    // Одна слабая ссылка удерживает блок управления, пока не завершится удаление объекта.
     int weakCount = 1;
 
 protected:

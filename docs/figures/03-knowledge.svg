@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="934" viewBox="0 0 960 934" role="img" aria-labelledby="title description" xml:lang="ru">
+<title id="title">Как агент узнаёт здание</title>
+<desc id="description">Знания на старте зависят от профиля. Наблюдения уточняют карту агента. Известные проходимые переходы формируют граф для поиска.</desc>
+<style>
+text{font-family:Arial,"Liberation Sans",sans-serif;font-size:19px;fill:#55595e;text-anchor:middle}
+.title,.head{font-weight:700;fill:#151618}.title{font-size:26px}.head{font-size:23px}
+.tag,.label{font-weight:600}.tag{font-size:16px;letter-spacing:1.6px}.label{font-size:18px}
+</style>
+<rect x="1" y="1" width="958" height="932" rx="22" fill="#fcfcfc" stroke="#dedfe1" stroke-width="2"/>
+<text x="28" y="52" class="title" style="text-anchor:start">Как агент узнаёт здание</text>
+<text x="932" y="49" class="tag" style="text-anchor:end">EVAC   /   03</text>
+<path d="M28 66H932" fill="none" stroke="#e1e2e4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="82" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="119" class="head">Профиль агента</text><text x="480" y="150">Какая часть здания знакома человеку до начала движения?</text></g>
+<path d="M480 177V189M168 189H792" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M168 189V208m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M480 189V208m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M792 189V208m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="216" width="288" height="118" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="168" y="254.5" class="head">Весь план</text><text x="168" y="285.5">Известны проходы</text><text x="168" y="310.5">и выходы</text></g>
+<g><rect x="336" y="216" width="288" height="118" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="254.5" class="head">Часть пути</text><text x="480" y="285.5">В памяти есть отрезок</text><text x="480" y="310.5">пути к месту входа</text></g>
+<g><rect x="648" y="216" width="288" height="118" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="792" y="254.5" class="head">Без плана</text><text x="792" y="285.5">Известны стартовая</text><text x="792" y="310.5">клетка и первый обзор</text></g>
+<path d="M168 350H792" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M168 339V350" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M480 339V350" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M792 339V350" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M480 350V370m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="378" width="912" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="415" class="head">observe()</text><text x="480" y="446">Стены ограничивают обзор. Дым и темнота уменьшают дальность зрения.</text></g>
+<path d="M480 477V499m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="508" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="545" class="head">Knowledge</text><text x="480" y="576">Личная карта хранит известные клетки, переходы и время наблюдений</text></g>
+<path d="M480 603V615M246 615H714" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M246 615V656m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="157" y="619" width="178" height="24" rx="7" fill="#fcfcfc"/>
+<text x="246" y="638" class="label">Проход известен</text>
+<path d="M714 615V656m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="614.6" y="619" width="198.8" height="24" rx="7" fill="#fcfcfc"/>
+<text x="714" y="638" class="label">Проход неизвестен</text>
+<g><rect x="24" y="664" width="444" height="116" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="246" y="701.5" class="head">Проверить доступность</text><text x="246" y="732.5">Учесть недавние запреты и клетки,</text><text x="246" y="757.5">которые агент временно обходит</text></g>
+<g><rect x="492" y="664" width="444" height="116" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="714" y="701.5" class="head">Продолжить разведку</text><text x="714" y="732.5">Пока переход неизвестен, путь</text><text x="714" y="757.5">через него построить нельзя</text></g>
+<path d="M246 789V811m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="820" width="444" height="90" rx="12" fill="#f0f1f2"/><text x="246" y="857" class="head">KnownGraph</text><text x="246" y="888">Поиск видит доступные переходы</text></g>
+<path d="M714 789V811m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="492" y="820" width="444" height="90" rx="12" fill="#f0f1f2"/><text x="714" y="857" class="head">Новое наблюдение</text><text x="714" y="888">Уточнить карту при следующем обзоре</text></g>
+</svg>

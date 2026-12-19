@@ -19,6 +19,7 @@ void AgentTrace::select(int id) {
 }
 
 void AgentTrace::visit(VertexId vertex) {
+    // За время ожидания может пройти много тактов, но на следе это всё ещё одна точка.
     if (size && history[(cursor + capacity - 1) % capacity] == vertex) return;
     history[cursor] = vertex;
     cursor = (cursor + 1) % capacity;

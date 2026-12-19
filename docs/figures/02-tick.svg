@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="836" viewBox="0 0 960 836" role="img" aria-labelledby="title description" xml:lang="ru">
+<title id="title">Один такт симуляции</title>
+<desc id="description">За одну десятую секунды модель обрабатывает события, завершает переходы, обслуживает выходы, собирает заявки и разрешает конфликты.</desc>
+<style>
+text{font-family:Arial,"Liberation Sans",sans-serif;font-size:19px;fill:#55595e;text-anchor:middle}
+.title,.head{font-weight:700;fill:#151618}.title{font-size:26px}.head{font-size:23px}
+.tag,.label{font-weight:600}.tag{font-size:16px;letter-spacing:1.6px}.label{font-size:18px}
+</style>
+<rect x="1" y="1" width="958" height="834" rx="22" fill="#fcfcfc" stroke="#dedfe1" stroke-width="2"/>
+<text x="28" y="52" class="title" style="text-anchor:start">Один такт симуляции</text>
+<text x="932" y="49" class="tag" style="text-anchor:end">EVAC   /   02</text>
+<path d="M28 66H932" fill="none" stroke="#e1e2e4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="82" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="119" class="head">applyEvent()</text><text x="480" y="150">Применить все события текущего такта в порядке постановки</text></g>
+<path d="M480 181V201m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="210" width="912" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="247" class="head">advanceTransit()</text><text x="480" y="278">Продвинуть начатые переходы и отменить шаги в недоступные клетки</text></g>
+<path d="M480 309V329m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="338" width="912" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="375" class="head">serviceExit()</text><text x="480" y="406">Освободить выходы на улицу и поставить людей в очередь на посадку</text></g>
+<path d="M480 437V457m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="466" width="912" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="503" class="head">collectIntent()</text><text x="480" y="534">Для каждого готового агента проверить наблюдения и запросить следующий шаг</text></g>
+<path d="M480 565V585m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="594" width="912" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="631" class="head">resolveIntents()</text><text x="480" y="662">Упорядочить заявки и распределить свободные клетки между агентами</text></g>
+<path d="M480 693V713m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="722" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="759" class="head">recordWaitingTime()</text><text x="480" y="790">Учесть ожидание и осмотры, затем перевести часы на 0,1 секунды вперёд</text></g>
+</svg>

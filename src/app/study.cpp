@@ -10,7 +10,7 @@ static double elapsed(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 
-// The control layouts are frozen independently of the procedural generator.
+// Контрольные планировки зафиксированы, поэтому изменения генератора не влияют на сравнение.
 static Result<Building> controlBuilding(Map map) {
     Layout layout;
     layout.map = map;

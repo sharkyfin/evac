@@ -91,7 +91,7 @@ Result<Building> materialize(const Layout& layout) {
     if (auto s = clone(copy.portals, layout.portals); !s) return std::unexpected(s.error());
     if (auto s = clone(copy.fixtures, layout.fixtures); !s) return std::unexpected(s.error());
     if (auto s = clone(copy.landmarks, layout.landmarks); !s) return std::unexpected(s.error());
-    return Building::build(Move(copy), /*procedural=*/false);
+    return Building::build(Move(copy), /* готовая планировка */ false);
 }
 static Status validateLayoutDimensions(const Layout& layout) {
     if (!validMap(layout.map) ||
@@ -138,6 +138,8 @@ static Result<VertexId> indexFloorCells(Layout& layout, const Building& building
                 exitCount += exitTile(cell.tile);
                 if (cell.tile == Tile::Exit)
                     groundExit = *id;
+                // Слева и сверху вершины уже созданы. Для неориентированного графа
+                // этого достаточно, чтобы провести каждое ребро ровно один раз.
                 for (auto q : {Point{x - 1, y, f}, Point{x, y - 1, f}}) {
                     if (!building.inside(q) || !building.joinsOnFloor(p, q))
                         continue;
@@ -167,6 +169,8 @@ static Status connectStairFlight(Layout& layout, const Building& building, GridG
     if (!valid) return Fail(ErrorCode::InvalidTopology, "Некорректная геометрия лестничного марша или площадки.");
     if (auto added = passages.Append(low.floor); !added)
         return added;
+    // Последний участок марша хранится этажом ниже верхнего порога.
+    // Только этот шаг пересекает границу двух сеток, поэтому добавляем его отдельно.
     Point lip = well.at(1, 1, lowerLevel);
     auto edge = graph.AddEdge(building.cell(lip).vertex, building.cell(high).vertex, building.cost(lip, high));
     if (!edge) return std::unexpected(edge.error());
@@ -202,6 +206,8 @@ static Status validateStairConnections(const Building& building) {
             return {};
         });
         if (!checked) return checked;
+        // С любой ступени можно идти только вперёд или назад. Третья связь позволила бы
+        // сойти с лестницы посреди пролёта.
         if (degree != 2)
             return Fail(ErrorCode::InvalidTopology, "Лестничный марш должен соединять два порога.");
     }
@@ -211,6 +217,8 @@ static Status validateStairConnections(const Building& building) {
 static Status validateGroundExitReachability(const GridGraph& graph, VertexId exit) {
     if (!exit.Fits(graph.VertexCount()))
         return Fail(ErrorCode::InvalidTopology, "Нет наземного выхода.");
+    // Переходы двусторонние. Если из одного наземного выхода достижим весь граф,
+    // значит, из любой проходимой клетки можно добраться до этого выхода.
     auto reachable = BFS(graph, exit);
     if (!reachable)
         return std::unexpected(reachable.error());
@@ -253,6 +261,8 @@ static Status prepareFloors(Layout& layout) {
 
 static Status validateProgram(Layout& layout) {
     if (layout.rooms.IsEmpty() && layout.fixtures.IsEmpty() && layout.portals.IsEmpty()) return {};
+    // Ноль оставляем для клеток вне комнат. Номер комнаты сдвигаем на единицу,
+    // а уже занятую мебелью клетку помечаем значением −1.
     DynamicArray<int> owners;
     if (auto sized = owners.Resize(layout.cells.GetSize()); !sized) return sized;
     for (int i = 0; i < layout.rooms.GetSize(); ++i) {
@@ -312,6 +322,8 @@ static Status indexLandmarks(Layout& layout, bool procedural) {
         for (int y = 0; y < layout.height; ++y)
             for (int x = 0; x < layout.width; ++x) {
                 if (!isExit({x, y, f}) || isExit({x - 1, y, f}) || isExit({x, y - 1, f})) continue;
+                // Широкий проём даёт несколько клеток для выхода, но общую табличку
+                // ставим один раз, как можно ближе к середине.
                 const bool alongX = isExit({x + 1, y, f});
                 int span = 1;
                 while (isExit({x + (alongX ? span : 0), y + (alongX ? 0 : span), f})) ++span;
@@ -349,6 +361,8 @@ Result<Building> Building::build(Layout layout, bool procedural) try {
 
     SharedPtr<Data> data(new Data{.layout = Move(layout)});
     const Building building(data);
+    // Сначала нумеруем все клетки, по которым можно пройти. Лестницы связывают
+    // уже готовые этажи, и только после этого можно проверять связность здания.
     auto groundExit = indexFloorCells(data->layout, building, data->graph, data->exits, data->landingPad);
     if (!groundExit) return std::unexpected(groundExit.error());
     if (auto result = connectStairwells(data->layout, building, data->graph, data->passages); !result)
@@ -365,6 +379,8 @@ const Landmark* Building::landmark(Point p) const {
     return id >= 0 ? &landmarks()[id] : nullptr;
 }
 
+// Сравниваем контур, перегородки и лестницы. Перестановка мебели не меняет этот
+// отпечаток, хотя может изменить доступные проходы.
 uint64_t Building::topologyHash() const {
     uint64_t hash = 14695981039346656037ull;
     auto add = [&](uint32_t value) {
@@ -444,6 +460,8 @@ int Building::climb(Point p, Point q) const {
     return (q.level() - p.level()) * Stairwell::risers + cell(q).rise - cell(p).rise;
 }
 
+// Подъём и спуск увеличивают длину шага одинаково. Один и тот же вес ребра
+// используется при поиске и при расчёте длительности шага.
 int Building::cost(Point p, Point q) const {
     const int delta = climb(p, q);
     return delta == 0 ? horizontalLength : (delta == 1 || delta == -1 ? 8 : 9);

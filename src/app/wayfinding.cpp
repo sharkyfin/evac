@@ -17,7 +17,7 @@ struct Times {
     }
 };
 
-// This observer never writes to the agent.
+// Наблюдатель только читает состояние агента, чтобы сбор статистики не влиял на выбор пути.
 struct Watch {
     struct Step { VertexId from, to; int discoveries; };
     Step trail[64]{};
@@ -60,7 +60,7 @@ struct Totals {
         w.steps = n.steps;
         ++moves;
         const Watch::Step step{a.motion.previous, a.motion.at, w.facts};
-        // The position at alarm time is the baseline. Count completed steps, including forced moves.
+        // Отсчёт ведём с позиции в момент тревоги. Учитываем все завершённые шаги, включая вынужденные.
         if (afterAlarm) {
             ++w.afterAlarm;
             if (w.afterAlarm >= 2 && w.previous(1).from == step.to) {

@@ -28,14 +28,19 @@ enum class EventType {
     FadeSmoke,
     ReleaseZone
 };
+
+// Правило для одного вида происшествия. По нему сценарий выбирает подходящую клетку,
+// а при ручном запуске та же проверка объясняет, почему выбранная точка не подходит.
 struct Incident {
     EventType start, recovery;
     const char *label, *reverse;
-    bool timed{true};
+    bool timed{true}; // нужно ли при генерации сразу запланировать обратное событие
     bool (*accepts)(const Cell&){};
     const char* rejection{};
 };
-// Порядок задаёт выбор по seed. Первым всегда возникает пожар.
+
+// При одном и том же начальном числе порядок записей определяет сценарий.
+// Первая запись отведена под пожар, следующие происшествия выбираются из остальных.
 inline constexpr Incident incidents[]{
     {EventType::Ignite, EventType::Extinguish, "Возгорание", "Потушить очаг", false},
     {EventType::DarkenFloor, EventType::LightFloor, "Отключить свет на этаже", "Включить свет на этаже"},
@@ -54,14 +59,17 @@ inline constexpr Incident incidents[]{
 constexpr bool isGlobalEvent(EventType type) {
     return type == EventType::Alarm || type == EventType::Arrival || type == EventType::Departure;
 }
+
+// Одна запись расписания. Время задано в тактах от начала прогона.
+// Для тревоги и рейсов вертолёта координаты цели не нужны.
 struct Event {
     int tick{};
     EventType type{};
     VertexId target;
-    uint8_t waves{3};
-    uint8_t strength{2};
+    uint8_t waves{3}; // число оставшихся волн дыма, для ограничения доступа это радиус зоны
+    uint8_t strength{2}; // плотность дыма от 1 до 3
     int duration{120};
-    bool derived{};
+    bool derived{}; // событие возникло при обработке другого события
 };
 [[nodiscard]] Status validateTarget(EventType type, const Cell&);
 
@@ -74,6 +82,7 @@ class EventSchedule {
 public:
     int pendingIndex() const;
     [[nodiscard]] Status add(const Building&, int clock, Event);
+    // Копирует расписание с курсором в начале, чтобы каждый прогон мог добавлять свои события.
     [[nodiscard]] Result<EventSchedule> fork() const;
     [[nodiscard]] std::optional<Event> takeDue(int clock);
     const DynamicArray<Event>& entries() const;

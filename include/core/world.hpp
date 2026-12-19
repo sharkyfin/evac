@@ -7,6 +7,9 @@
 #include <span>
 
 enum class Map { Hospital, Bunker, Evolution };
+
+// Тип клетки определяет её внешний вид и проходимость. Порядок значений важен
+// для проверки препятствий и передачи геометрии в браузер.
 enum class Tile {
     Floor,
     Wall,
@@ -19,7 +22,7 @@ enum class Tile {
     Stair,
     Exit,
     Pad,
-    Sofa = 12, // Числа плиток входят в контракт геометрии WASM.
+    Sofa = 12, // оставляем пропуск в нумерации, чтобы не сдвинуть коды в браузере
     Table,
     Lift,
     Shaft,
@@ -30,6 +33,9 @@ enum class Tile {
     Cabinet,
     Counter
 };
+
+// Индекс этажа в массиве начинается с нуля. На табличке у этого этажа может
+// стоять другой номер, в том числе отрицательный.
 enum class FloorId : int {};
 struct Point {
     int x{}, y{};
@@ -41,7 +47,12 @@ struct Point {
 };
 enum class PassageId : int {};
 
+// Для навигации важно назначение места. Одна и та же плитка пола может лежать
+// внутри комнаты, в коридоре или на развилке.
 enum class Place : uint8_t { Unknown, Room, Door, Corridor, Junction, Hall, Up, Down, Flight };
+
+// Ячейка плана. Индекс в сетке есть даже у стены, а вершина графа появляется
+// только там, где человек может стоять.
 struct Cell {
     Tile tile{Tile::Floor};
     VertexId vertex{-1};
@@ -51,10 +62,13 @@ struct Cell {
     int landmark{-1};
     Place place{};
 };
-using GridGraph = UndirectedGraph<Point, int>;
+using GridGraph = UndirectedGraph<Point, int>; // координаты в вершинах, длина шага в дециметрах на рёбрах
 constexpr int dx[]{1, 0, -1, 0}, dy[]{0, 1, 0, -1};
 int directionTo(Point from, Point to);
 constexpr int horizontalLength = 6; // Дециметры в клетке.
+
+// Одна лестничная шахта на несколько этажей. Отсчёт глубины идёт от порогов
+// вдоль марша, смещение поперёк шахты различает две параллельные части лестницы.
 struct Stairwell {
     int x{}, y{}, direction{};
     int firstFloor{}, lastFloor{-1}; // Включительно, по индексам хранения.
@@ -62,7 +76,8 @@ struct Stairwell {
     static constexpr int run = 5, risers = 4 * run;
     static constexpr double floorHeight = 5.; // Три метра в координатах сетки по 0,6 м.
     Point at(int lane, int depth, int floor) const;
-    // Два встречных пролёта и общая поворотная площадка.
+    // Оба пролёта и поворотная площадка лежат в сетке нижнего этажа. Передаём каждой
+    // клетке её высоту в подступенках, чтобы отличить соседние в плане участки пути.
     void forEachStep(int floor, auto visit) const {
         for (int d = 1; d <= run; ++d) {
             visit(at(-1, d, floor), 2 * d - 1);
@@ -78,6 +93,9 @@ constexpr bool solid(Tile t) {
 }
 constexpr bool exitTile(Tile t) { return t == Tile::Exit || t == Tile::Pad; }
 enum class FloorRole { Interior, Underground, Entrance, Roof };
+
+// Номер нужен для ориентирования, высота для геометрии, а назначение этажа
+// определяет, можно ли размещать здесь людей в начале прогона.
 struct Floor {
     int number{};
     double height{}; // Координаты сетки относительно поверхности.
@@ -85,6 +103,8 @@ struct Floor {
     int left{}, top{}, right{}, bottom{}; // Полуоткрытая область контура, Void задаёт маску.
     bool supportsPopulation() const;
 };
+
+// Левая и верхняя границы входят в область, правая и нижняя указывают за её пределы.
 struct Rect { int left{}, top{}, right{}, bottom{}; };
 enum class RoomKind {
     Ward, Treatment, Reception, Staff, Waiting, Supply, Sanitary,
@@ -92,7 +112,12 @@ enum class RoomKind {
     Office, OpenOffice, Meeting, Lounge, Kitchen
 };
 struct Room { FloorId floor; Rect area; RoomKind kind; };
+
+// Связь комнаты с коридором через конкретный проём в стене.
 struct Portal { int room{}, corridor{}; Point at; };
+
+// Один предмет мебели может занимать несколько клеток. Начальная точка и ориентация
+// задают, вдоль какой стены отсчитывать его ширину.
 struct Fixture {
     int room{};
     Point at;
@@ -102,12 +127,15 @@ struct Fixture {
     Point cell(int offset) const;
 };
 enum class LandmarkKind { Exit, Floor, Roof };
+
+// Табличка привязана к клетке и читается с указанной стороны. На ней может быть
+// как номер текущего этажа, так и подсказка, на каком этаже искать выход на улицу.
 struct Landmark {
     Point at;
     LandmarkKind kind;
     int facing{}, number{};
-    bool street{};
-    std::optional<int> streetReference{};
+    bool street{}; // сама табличка находится на уровне улицы
+    std::optional<int> streetReference{}; // на каком этаже выход на улицу, если это указано отдельно
     bool twoSided{};
 };
 inline constexpr RoomKind medical[]{RoomKind::Ward, RoomKind::Treatment, RoomKind::Staff, RoomKind::Waiting,
@@ -117,6 +145,8 @@ inline constexpr RoomKind shelter[]{RoomKind::Command, RoomKind::Supply, RoomKin
 inline constexpr RoomKind commercial[]{RoomKind::Office, RoomKind::OpenOffice, RoomKind::Meeting, RoomKind::Lounge,
     RoomKind::Kitchen, RoomKind::Technical};
 
+// Общие параметры типа здания задают типовые размеры, набор помещений и особенности
+// генерации. Конкретное расположение комнат выбирается для каждой карты.
 struct Archetype {
     const char *key, *name, *label, *levelLabel;
     int people, uniform;
@@ -135,7 +165,8 @@ inline constexpr Archetype archetypes[]{
 
 constexpr bool validMap(Map map) { return unsigned(map) < std::size(archetypes); }
 
-// Планировка принадлежит редактору до построения графа.
+// Черновик здания. Здесь ещё можно переносить двери и менять стены. Номера вершин
+// и связи между этажами появятся при построении графа.
 struct Layout {
     Map map{};
     int width{}, height{}, floors{};
@@ -153,7 +184,8 @@ struct Layout {
 
 struct GenerationConfig;
 
-// Копирование дескриптора продлевает жизнь общей топологии.
+// Проверенная планировка и граф переходов хранятся вместе. Копии здания разделяют
+// эти данные, поэтому личные карты агентов могут ссылаться на одни и те же вершины.
 class Building {
     struct Data;
     SharedPtr<const Data> data;
@@ -191,15 +223,19 @@ public:
     const Cell& cell(VertexId v) const;
     Point point(VertexId v) const;
     double elevation(Point p) const;
+    // Перепад высоты в подступенках с учётом этажа, которому принадлежит каждая клетка.
     int climb(Point p, Point q) const;
     int cost(Point p, Point q) const;
+    // Для соседей по стороне на одном этаже проверяет, допустим ли прямой шаг между ними.
     bool joinsOnFloor(Point p, Point q) const;
     Tile tile(VertexId v) const;
 };
+
 // Проводит рёбра только через соседние доступные клетки и верхние пороги лестничных маршей.
 // Принимает ещё не индексированную планировку, возвращает проверенную связную топологию.
 [[nodiscard]] Result<Building> materialize(const Layout& layout);
 
+// Параметры нормального распределения. Выборку за пределами диапазона повторяем.
 struct Distribution { int mean, deviation, minimum, maximum; };
 inline constexpr Distribution viewDistance{24, 4, 12, 36}, viewAngle{190, 10, 160, 210};
 inline constexpr Distribution walkingSpeed{134, 26, 60, 210}, recognitionPercent{100, 12, 65, 130};
@@ -210,17 +246,22 @@ struct IncidentSettings {
     int interval{120};   // Такты.
     int intensity{2}, scale{4}; // Дым 1–3, радиус и число волн 1–5.
 };
+
+// Правила для группы людей. Участник либо знаком со всем планом, либо помнит
+// часть пути от места старта в сторону входа.
 struct Profile {
     std::string key, name;
-    int share;
+    int share; // вероятность выбора в процентах, точная численность группы может меняться
     bool knowsPlan;
-    int minSteps, maxSteps, pace;
+    int minSteps, maxSteps, pace; // диапазон знакомых шагов и поправка к личной скорости в процентах
     bool uniform;
 };
 using Profiles = DynamicArray<Profile>;
 [[nodiscard]] Status validate(const Profiles&);
 SharedPtr<Profiles> standardMix(int employees = 35, int visitors = 35);
 
+// Условия прогона. По начальному числу можно воспроизвести расстановку людей
+// и происшествия, а затем сравнить стратегии на одинаковых исходных данных.
 struct Config {
     static constexpr Map defaultMap = Map::Evolution;
     static constexpr Strategy defaultStrategy = Strategy::Cognitive;
@@ -230,9 +271,11 @@ struct Config {
     Map map{defaultMap};
     uint32_t seed{42};
     int people{archetypes[int(defaultMap)].people}, selfish{30}, vision{viewDistance.mean}, fov{viewAngle.mean};
+    // Лимит времени и момент тревоги заданы в тактах, вместимость вертолёта в людях за рейс.
     int limit{6000}, alarmTick{100}, capacity{8}, speedPercent{100};
     bool hazards{true}, profileSearch{};
 };
 [[nodiscard]] Status validate(const Config& c);
+
 // Выбор по ключу не расходует последовательности генерации событий и населения.
 uint32_t deterministicRoll(uint32_t seed, int tick, int id);

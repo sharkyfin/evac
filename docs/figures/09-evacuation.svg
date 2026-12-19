@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1016" viewBox="0 0 960 1016" role="img" aria-labelledby="title description" xml:lang="ru">
+<title id="title">Два пути из башни</title>
+<desc id="description">После тревоги человек может выйти на улицу или ждать вертолёт в зоне посадки. На рейс попадают первые в очереди в пределах числа мест.</desc>
+<style>
+text{font-family:Arial,"Liberation Sans",sans-serif;font-size:19px;fill:#55595e;text-anchor:middle}
+.title,.head{font-weight:700;fill:#151618}.title{font-size:26px}.head{font-size:23px}
+.tag,.label{font-weight:600}.tag{font-size:16px;letter-spacing:1.6px}.label{font-size:18px}.small{font-size:17px}
+</style>
+<rect x="1" y="1" width="958" height="1014" rx="22" fill="#fcfcfc" stroke="#dedfe1" stroke-width="2"/>
+<text x="28" y="52" class="title" style="text-anchor:start">Два пути из башни</text>
+<text x="932" y="49" class="tag" style="text-anchor:end">EVAC   /   09</text>
+<path d="M28 66H932" fill="none" stroke="#e1e2e4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="82" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="119" class="head">serviceExit()</text><text x="480" y="150">После тревоги агент завершил шаг и стоит на доступной клетке выхода</text></g>
+<path d="M480 177V189M246 189H714" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M246 189V230m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="209" y="193" width="74" height="24" rx="7" fill="#fcfcfc"/>
+<text x="246" y="212" class="label">Улица</text>
+<path d="M714 189V230m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="677" y="193" width="74" height="24" rx="7" fill="#fcfcfc"/>
+<text x="714" y="212" class="label">Крыша</text>
+<g><rect x="24" y="238" width="444" height="92" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="246" y="276" class="head">Exit</text><text x="246" y="307">Выход на первом этаже</text></g>
+<g><rect x="492" y="238" width="444" height="92" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="714" y="276" class="head">Pad</text><text x="714" y="307">Распознанная зона ожидания</text></g>
+<path d="M246 339V361m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M714 339V361m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="370" width="444" height="114" rx="12" fill="#f0f1f2"/><text x="246" y="406.5" class="head">evacuate()</text><text x="246" y="437.5">Записать время эвакуации</text><text x="246" y="462.5">и освободить клетку</text></g>
+<g><rect x="492" y="370" width="444" height="114" rx="12" fill="#f0f1f2"/><text x="714" y="406.5" class="head">AtPad</text><text x="714" y="437.5">Запомнить время прибытия</text><text x="714" y="462.5">и ждать отправления</text></g>
+<path d="M714 493V517m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="492" y="526" width="444" height="116" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="714" y="563.5" class="head">departHelicopter()</text><text x="714" y="594.5">Выбрать пассажиров по времени</text><text x="714" y="619.5">прибытия, затем по номеру агента</text></g>
+<path d="M714 646V662H246" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M246 662V686m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M714 662V686m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="694" width="444" height="112" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="246" y="742" class="head">Есть место</text><text x="246" y="773">Завершить эвакуацию пассажира</text></g>
+<g><rect x="492" y="694" width="444" height="112" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="714" y="729.5" class="head">Мест не хватило</text><text x="714" y="760.5">Дождаться следующего рейса</text><text x="714" y="785.5">или пересмотреть путь</text></g>
+<rect x="24" y="828" width="912" height="164" rx="12" fill="#f0f1f2"/>
+<text x="480" y="870" class="head">Расписание относительно сигнала тревоги</text>
+<path d="M111 904H849" fill="none" stroke="#85898f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="111" cy="904" r="6" fill="#24262b"/>
+<text x="111" y="941" class="small">Тревога</text>
+<circle cx="335" cy="904" r="6" fill="#24262b"/>
+<text x="335" y="941" class="small">Прилёт</text>
+<circle cx="485" cy="904" r="6" fill="#24262b"/>
+<text x="485" y="941" class="small">Вылет</text>
+<circle cx="849" cy="904" r="6" fill="#24262b"/>
+<text x="849" y="941" class="small">Прилёт</text>
+<text x="111" y="969" class="label">0 с</text>
+<text x="335" y="969" class="label">12 с</text>
+<text x="485" y="969" class="label">20 с</text>
+<text x="849" y="969" class="label">42 с</text>
+</svg>

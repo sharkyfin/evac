@@ -36,6 +36,7 @@ Status EventSchedule::add(const Building& building, int clock, Event e) {
     if (auto s = validateEvent(building, clock, e); !s) return s;
     const int end = events.GetSize();
     if (end == cursor || events[end - 1].tick <= e.tick) return events.Append(e);
+    // Ищем место после всех событий того же такта. Уже обработанную часть журнала не трогаем.
     const std::span pending(&events[cursor], std::size_t(end - cursor));
     const auto position = std::ranges::upper_bound(pending, e.tick, {}, &Event::tick);
     return events.InsertAt(cursor + int(position - pending.begin()), e);
@@ -67,6 +68,8 @@ static bool blocksSpread(const Condition& cell) { return cell.closed || cell.obs
 
 static Status releaseSmoke(const Building& building, WorldState& world, EventSchedule& schedule, Event event) {
     auto& origin = world.cells[event.target.Index()];
+    // Пока волна шла, сюда мог прийти дым из соседнего очага. Повторно распространяем
+    // его только при усилении, иначе волны ходили бы по кругу.
     if (event.type == EventType::SmokeWave && (blocksSpread(origin) || origin.smoke >= event.strength))
         return {};
     origin.smoke = std::max(uint8_t(origin.smoke), event.strength);
@@ -85,6 +88,8 @@ static Status releaseSmoke(const Building& building, WorldState& world, EventSch
     });
 }
 
+// Каждая загоревшаяся клетка через паузу поджигает соседей. Число волн ограничивает
+// дым от нового очага, поэтому огонь может уйти далеко за исходный радиус.
 static Status continueFire(const Building& building, EventSchedule& schedule, Event fire) {
     const int delay = stair(building.tile(fire.target)) ? stairFireInterval : fireInterval;
     return scheduleAfter(schedule, building, fire, delay, EventType::Spread, std::min(int(fire.waves), 2));
@@ -104,6 +109,7 @@ static Status igniteCell(const Building& building, WorldState& world, EventSched
 
 static Status spreadFire(const Building& building, WorldState& world, EventSchedule& schedule, Event event) {
     const auto& origin = world.cells[event.target.Index()];
+    // К моменту распространения очаг могли потушить, а проход перекрыть.
     if (!origin.fire || blocksSpread(origin)) return {};
     return building.graph().ForEachOutgoing(event.target, [&](VertexId neighbor, EdgeId) -> Status {
         Event burning = event;
@@ -112,6 +118,8 @@ static Status spreadFire(const Building& building, WorldState& world, EventSched
     });
 }
 
+// У закрытой двери цепочка возгораний прерывается. Когда проход снова свободен,
+// достаточно проверить сам проём и соседние очаги, чтобы огонь мог пойти дальше.
 static Status resumeFire(const Building& building, WorldState& world, EventSchedule& schedule, Event opening) {
     const auto& cell = world.cells[opening.target.Index()];
     if (blocksSpread(cell)) return {};
@@ -141,6 +149,7 @@ static Status changeZoneAccess(const Building& building, WorldState& world, Even
             auto& cell = world.cells[vertex.Index()];
             if (event.type == EventType::RestrictZone) {
                 if (auto result = world.touch(vertex); !result) return result;
+                // В пересечении двух зон ждём конца более долгого запрета.
                 cell.restrictedUntil = std::max(cell.restrictedUntil, expires);
             } else if (event.type == EventType::ReopenZone || cell.restrictedUntil <= event.tick) {
                 cell.restrictedUntil = 0;
@@ -191,6 +200,7 @@ Status applyHazard(const Building& building, WorldState& world, EventSchedule& s
     case EventType::SmokeWave:
         return releaseSmoke(building, world, schedule, event);
     case EventType::FadeSmoke:
+        // Старый таймер не должен убрать дым, который появился здесь позже.
         if (cell.smokeUntil > event.tick) break;
         [[fallthrough]];
     case EventType::ClearSmoke:

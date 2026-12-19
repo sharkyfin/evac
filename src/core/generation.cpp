@@ -16,6 +16,8 @@ static void fill(Layout& layout, int level, Rect area, Tile tile) {
             paint(layout, {x, y, level}, tile);
 }
 
+// Положение шахт выбираем один раз на всё здание. В бункере только первая
+// лестница доходит до наземной постройки, остальные заканчиваются под землёй.
 static Status planShafts(Layout& layout, const Archetype& type, GraphRandom& rng) {
     const int count = choose(rng, type.minWells, type.maxWells);
     auto reserved = layout.wells.Reserve(count);
@@ -46,6 +48,8 @@ static void buildStairwell(Layout& layout, int floor, const Stairwell& well) {
 }
 
 struct Strip { int first, end; };
+// Сначала намечаем полосы коридоров вдоль и поперёк этажа. Прямоугольники
+// между ними потом делим на комнаты, сохраняя подходы к лестницам.
 struct FloorProgram {
     DynamicArray<Strip> northSouth;
     Strip eastWest[2]{};
@@ -158,6 +162,7 @@ static Status planRooms(Layout& layout, int f, const Archetype& type, const Floo
             int y = band == 0 ? 1 : plan.eastWest[band - 1].end;
             while (end - y >= 6) {
                 int next = std::min(end, y + choose(planning, 7, 13));
+                // Узкий остаток полосы отдаём последней комнате, чтобы не оставить карман без двери.
                 if (end - next < 6) next = end;
                 const Rect area{left + 1, y + 1, right - 1, next - 1};
                 RoomKind kind = type.rooms[choose(planning, 0, int(type.rooms.size()) - 1)];
@@ -218,6 +223,7 @@ static void buildHut(Layout& layout, int f) {
     paint(layout, {bounds.left, well.y, f}, Tile::Exit);
 }
 
+// Место для посадки вертолёта оставляем свободным. Люди ждут в отдельной зоне рядом.
 static void buildRoof(Layout& layout, int f) {
     fill(layout, f, {0, 0, layout.width, layout.height}, Tile::Wall);
     fill(layout, f, {1, 1, layout.width - 1, layout.height - 1}, Tile::Floor);
@@ -234,6 +240,8 @@ static Status generateFloor(Layout& layout, int f, const Archetype& type, uint32
     if (role == FloorRole::Entrance) buildHut(layout, f);
     else if (role == FloorRole::Roof) buildRoof(layout, f);
     else {
+        // Отдельная последовательность для мебели позволяет менять обстановку,
+        // сохраняя выбранные размеры комнат и расположение коридоров.
         GraphRandom planning(deterministicRoll(attemptSeed ^ 0x17fa81u, f, 0));
         GraphRandom furnishing(deterministicRoll(attemptSeed ^ 0x663af4u, f, 0));
         if (auto s = solveFloor(layout, f, type, planning, furnishing); !s) return s;
@@ -253,6 +261,8 @@ static Status generateFloor(Layout& layout, int f, const Archetype& type, uint32
     return {};
 }
 
+// После расстановки мебели и лестниц проверяем подход с обеих сторон двери.
+// Если проход перекрыт, ищем место на той же стене с выходом в тот же коридор.
 static Status repairPortals(Layout& layout) {
     for (int i = 0; i < layout.portals.GetSize(); ++i) {
         auto& p = layout.portals[i];
@@ -304,9 +314,11 @@ Result<Building> generate(GenerationConfig config) {
     if (config.width < 72 || config.width > 128 || config.height < 60 || config.height > 100)
         return Fail(ErrorCode::InvalidArgument, "Генератор поддерживает ширину 72–128 и длину 60–100 клеток.");
     Error last{ErrorCode::InvalidTopology, "Планировка не построена."};
+    // Новая планировка может исправить ошибку связности. При остальных ошибках,
+    // например нехватке памяти, повторять генерацию бессмысленно.
     for (int attempt = 0; attempt < retries; ++attempt) {
         auto layout = draft(config, type, attempt);
-        auto building = layout ? Building::build(Move(*layout), /*procedural=*/true)
+        auto building = layout ? Building::build(Move(*layout), /* сгенерированный план */ true)
                                : Result<Building>(std::unexpected(layout.error()));
         if (building || building.error().code != ErrorCode::InvalidTopology) return building;
         last = building.error();

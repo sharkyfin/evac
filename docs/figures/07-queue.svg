@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1007" viewBox="0 0 960 1007" role="img" aria-labelledby="title description" xml:lang="ru">
+<title id="title">Как освободить проход</title>
+<desc id="description">В очереди из четырёх агентов двое идут навстречу друг другу. Человек в хвосте может начать боковой шаг, сохраняя исходную клетку до конца перехода.</desc>
+<style>
+text{font-family:Arial,"Liberation Sans",sans-serif;font-size:19px;fill:#55595e;text-anchor:middle}
+.title,.head{font-weight:700;fill:#151618}.title{font-size:26px}.head{font-size:23px}
+.tag,.label{font-weight:600}.tag{font-size:16px;letter-spacing:1.6px}.label{font-size:18px}.light{fill:white;font-weight:bold}.key{font-size:20px;fill:#151618}
+</style>
+<rect x="1" y="1" width="958" height="1005" rx="22" fill="#fcfcfc" stroke="#dedfe1" stroke-width="2"/>
+<text x="28" y="52" class="title" style="text-anchor:start">Как освободить проход</text>
+<text x="932" y="49" class="tag" style="text-anchor:end">EVAC   /   07</text>
+<path d="M28 66H932" fill="none" stroke="#e1e2e4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="24" y="82" width="912" height="281" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/>
+<text x="480" y="120" class="head">Агенты В и Г ждут друг друга</text>
+<rect x="180" y="139" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<rect x="332" y="139" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<rect x="484" y="139" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<rect x="636" y="139" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<rect x="180" y="222" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<rect x="332" y="222" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<rect x="484" y="222" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<rect x="636" y="222" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<circle cx="404" cy="176" r="24" fill="#27292c" stroke="#27292c" stroke-width="2"/>
+<text x="404" y="183" class="light">А</text>
+<circle cx="556" cy="176" r="24" fill="#fff" stroke="#27292c" stroke-width="2"/>
+<text x="556" y="183" class="key">Б</text>
+<circle cx="556" cy="259" r="24" fill="#fff" stroke="#27292c" stroke-width="2"/>
+<text x="556" y="266" class="key">В</text>
+<circle cx="404" cy="259" r="24" fill="#fff" stroke="#27292c" stroke-width="2"/>
+<text x="404" y="266" class="key">Г</text>
+<text x="708" y="183" class="label">Выход</text>
+<path d="M436 176H524m-7 -7 7 7 -7 7" fill="none" stroke="#282a2d" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M556 207V228m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M437 251H523m-6 -6 6 6 -6 6M523 267H437m6 -6 -6 6 6 6" fill="none" stroke="#323438" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="480" y="334">А и Б стоят за встречной парой. Передвинуться вперёд пока нельзя.</text>
+<path d="M480 372V393m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="402" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="439" class="head">queueStalled()</text><text x="480" y="470">Проверить до трёх человек впереди. Уступить может и тот, кто стоит за затором.</text></g>
+<path d="M480 497V509M246 509H714" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M246 509V550m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="151.8" y="513" width="188.4" height="24" rx="7" fill="#fcfcfc"/>
+<text x="246" y="532" class="label">Очередь движется</text>
+<path d="M714 509V550m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="635.4" y="513" width="157.20000000000002" height="24" rx="7" fill="#fcfcfc"/>
+<text x="714" y="532" class="label">Очередь стоит</text>
+<g><rect x="24" y="558" width="444" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="246" y="595" class="head">Ждать своей очереди</text><text x="246" y="626">Сохранить ближайший шаг</text></g>
+<g><rect x="492" y="558" width="444" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="714" y="595" class="head">findSideStep()</text><text x="714" y="626">Найти свободную клетку рядом</text></g>
+<path d="M714 653V669H480" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M480 669V694m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="544" y="657" width="126" height="24" rx="7" fill="#fcfcfc"/>
+<text x="607" y="676" class="label">Место есть</text>
+<rect x="24" y="702" width="912" height="281" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/>
+<text x="480" y="740" class="head">Агент А начинает шаг в сторону</text>
+<rect x="180" y="759" width="144" height="74" rx="10" fill="#e1e3e5"/>
+<rect x="332" y="759" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<rect x="484" y="759" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<rect x="636" y="759" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<rect x="180" y="842" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<rect x="332" y="842" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<rect x="484" y="842" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<rect x="636" y="842" width="144" height="74" rx="10" fill="#f2f3f4"/>
+<circle cx="404" cy="796" r="24" fill="#27292c" stroke="#27292c" stroke-width="2"/>
+<text x="404" y="803" class="light">А</text>
+<circle cx="556" cy="796" r="24" fill="#fff" stroke="#27292c" stroke-width="2"/>
+<text x="556" y="803" class="key">Б</text>
+<circle cx="556" cy="879" r="24" fill="#fff" stroke="#27292c" stroke-width="2"/>
+<text x="556" y="886" class="key">В</text>
+<circle cx="404" cy="879" r="24" fill="#fff" stroke="#27292c" stroke-width="2"/>
+<text x="404" y="886" class="key">Г</text>
+<text x="708" y="803" class="label">Выход</text>
+<path d="M371 796H274m7 -7 -7 7 7 7" fill="none" stroke="#282a2d" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M434 796H520" fill="none" stroke="#99a0a5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 7"/>
+<path d="M556 827V848m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M437 871H523m-6 -6 6 6 -6 6M523 887H437m6 -6 -6 6 6 6" fill="none" stroke="#323438" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="480" y="954">Цель шага занята заранее. Исходная клетка освободится после перехода.</text>
+</svg>

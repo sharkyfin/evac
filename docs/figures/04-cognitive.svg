@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1119" viewBox="0 0 960 1119" role="img" aria-labelledby="title description" xml:lang="ru">
+<title id="title">Cognitive · выбор цели</title>
+<desc id="description">На лестничном марше действует отдельное правило. На этаже агент решает, нужно ли пересмотреть намерение, и при необходимости сравнивает доступные цели.</desc>
+<style>
+text{font-family:Arial,"Liberation Sans",sans-serif;font-size:19px;fill:#55595e;text-anchor:middle}
+.title,.head{font-weight:700;fill:#151618}.title{font-size:26px}.head{font-size:23px}
+.tag,.label{font-weight:600}.tag{font-size:16px;letter-spacing:1.6px}.label{font-size:18px}
+</style>
+<rect x="1" y="1" width="958" height="1117" rx="22" fill="#fcfcfc" stroke="#dedfe1" stroke-width="2"/>
+<text x="28" y="52" class="title" style="text-anchor:start">Cognitive · выбор цели</text>
+<text x="932" y="49" class="tag" style="text-anchor:end">EVAC   /   04</text>
+<path d="M28 66H932" fill="none" stroke="#e1e2e4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="82" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="119" class="head">observe()</text><text x="480" y="150">При очередном осмотре обновить личную карту агента</text></g>
+<path d="M480 181V201m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="210" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="247" class="head">updateProgress()</text><text x="480" y="278">Проверить продвижение к цели и обнаружить повторяющийся путь</text></g>
+<path d="M480 305V317M246 317H714" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M246 317V368m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="136.2" y="321" width="219.6" height="24" rx="7" fill="#fcfcfc"/>
+<text x="246" y="340" class="label">На лестничном марше</text>
+<path d="M714 317V368m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="661.4" y="321" width="105.2" height="24" rx="7" fill="#fcfcfc"/>
+<text x="714" y="340" class="label">На этаже</text>
+<g><rect x="50" y="376" width="418" height="112" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="259" y="411.5" class="head">planOnStairs()</text><text x="259" y="442.5">Проверить шаг вдоль марша</text><text x="259" y="467.5">или возможность отступления</text></g>
+<g><rect x="492" y="376" width="444" height="112" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="714" y="424" class="head">reconsider()</text><text x="714" y="455">Нужно ли пересмотреть намерение?</text></g>
+<path d="M44 432H24V971H714V958" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M714 493V507H259" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M259 507V554m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M714 507V554m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="232.4" y="514" width="53.2" height="24" rx="7" fill="#fcfcfc"/>
+<text x="259" y="533" class="label">Нет</text>
+<rect x="692.6" y="514" width="42.8" height="24" rx="7" fill="#fcfcfc"/>
+<text x="714" y="533" class="label">Да</text>
+<g><rect x="50" y="562" width="418" height="112" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="259" y="597.5" class="head">Сохранить намерение</text><text x="259" y="628.5">Продолжить маршрут, осмотр</text><text x="259" y="653.5">или ожидание</text></g>
+<g><rect x="492" y="562" width="444" height="112" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="714" y="597.5" class="head">searchCandidates()</text><text x="714" y="628.5">Запустить алгоритм Дейкстры</text><text x="714" y="653.5">на известной части графа</text></g>
+<path d="M714 683V705m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="492" y="714" width="444" height="100" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="714" y="743.5" class="head">Ranking</text><text x="714" y="774.5">Сравнивать цели во время поиска.</text><text x="714" y="799.5">Доступный выход имеет приоритет.</text></g>
+<path d="M714 823V845m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="492" y="854" width="444" height="100" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="714" y="883.5" class="head">followDecision()</text><text x="714" y="914.5">Зафиксировать цель и восстановить</text><text x="714" y="939.5">путь, если требуется движение</text></g>
+<path d="M259 679V971" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M480 971V997m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="1005" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="1042" class="head">collectIntent()</text><text x="480" y="1073">Если есть следующий шаг, передать заявку в Movement</text></g>
+</svg>

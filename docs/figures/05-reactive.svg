@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="941" viewBox="0 0 960 941" role="img" aria-labelledby="title description" xml:lang="ru">
+<title id="title">Reactive · выбор шага</title>
+<desc id="description">Если подходящий маршрут уже есть, агент продолжает его. При пересмотре он пробует найти выход, пройти порог, выбрать ориентир или сделать локальный шаг.</desc>
+<style>
+text{font-family:Arial,"Liberation Sans",sans-serif;font-size:19px;fill:#55595e;text-anchor:middle}
+.title,.head{font-weight:700;fill:#151618}.title{font-size:26px}.head{font-size:23px}
+.tag,.label{font-weight:600}.tag{font-size:16px;letter-spacing:1.6px}.label{font-size:18px}
+</style>
+<rect x="1" y="1" width="958" height="939" rx="22" fill="#fcfcfc" stroke="#dedfe1" stroke-width="2"/>
+<text x="28" y="52" class="title" style="text-anchor:start">Reactive · выбор шага</text>
+<text x="932" y="49" class="tag" style="text-anchor:end">EVAC   /   05</text>
+<path d="M28 66H932" fill="none" stroke="#e1e2e4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="82" width="912" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="119" class="head">keepRoute()</text><text x="480" y="150">Можно продолжить текущий маршрут?</text></g>
+<path d="M480 177V189M246 189H714" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M246 189V230m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="224.6" y="193" width="42.8" height="24" rx="7" fill="#fcfcfc"/>
+<text x="246" y="212" class="label">Да</text>
+<path d="M714 189V230m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="687.4" y="193" width="53.2" height="24" rx="7" fill="#fcfcfc"/>
+<text x="714" y="212" class="label">Нет</text>
+<g><rect x="24" y="238" width="444" height="112" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="246" y="286" class="head">Следующий шаг</text><text x="246" y="317">Сохранить маршрут и причину выбора</text></g>
+<g><rect x="492" y="238" width="444" height="112" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="714" y="273.5" class="head">Проверить положение</text><text x="714" y="304.5">На марше продолжить движение.</text><text x="714" y="329.5">На этаже проверить варианты ниже.</text></g>
+<path d="M714 355V371H480" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M480 371V390m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="398" width="912" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="435" class="head">routeToExit()</text><text x="480" y="466">Найти кратчайший путь к известному выходу алгоритмом Дейкстры</text></g>
+<path d="M480 492V533m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="427.4" y="493" width="105.2" height="24" rx="7" fill="#fcfcfc"/>
+<text x="480" y="512" class="label">Шага нет</text>
+<g><rect x="24" y="541" width="912" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="578" class="head">crossThreshold()</text><text x="480" y="609">Проверить шаг из двери в коридор или с площадки на лестничный марш</text></g>
+<path d="M480 635V676m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="427.4" y="636" width="105.2" height="24" rx="7" fill="#fcfcfc"/>
+<text x="480" y="655" class="label">Шага нет</text>
+<g><rect x="24" y="684" width="912" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="721" class="head">findWaypoint()</text><text x="480" y="752">При пересмотре обойти граф в ширину и выбрать подходящий ориентир</text></g>
+<path d="M480 778V819m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="427.4" y="779" width="105.2" height="24" rx="7" fill="#fcfcfc"/>
+<text x="480" y="798" class="label">Шага нет</text>
+<g><rect x="24" y="827" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="864" class="head">chooseNeighbor()</text><text x="480" y="895">Сравнить соседние клетки. Возможны локальный шаг, осмотр или ожидание.</text></g>
+</svg>

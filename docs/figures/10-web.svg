@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="876" viewBox="0 0 960 876" role="img" aria-labelledby="title description" xml:lang="ru">
+<title id="title">От такта к кадру</title>
+<desc id="description">Интерфейс управляет временем и читает снимок модели через WebAssembly. Данные агента и слои этажа загружаются отдельно.</desc>
+<style>
+text{font-family:Arial,"Liberation Sans",sans-serif;font-size:19px;fill:#55595e;text-anchor:middle}
+.title,.head{font-weight:700;fill:#151618}.title{font-size:26px}.head{font-size:23px}
+.tag,.label{font-weight:600}.tag{font-size:16px;letter-spacing:1.6px}.label{font-size:18px}
+</style>
+<rect x="1" y="1" width="958" height="874" rx="22" fill="#fcfcfc" stroke="#dedfe1" stroke-width="2"/>
+<text x="28" y="52" class="title" style="text-anchor:start">От такта к кадру</text>
+<text x="932" y="49" class="tag" style="text-anchor:end">EVAC   /   10</text>
+<path d="M28 66H932" fill="none" stroke="#e1e2e4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="82" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="119" class="head">renderFrame()</text><text x="480" y="150">Посчитать, сколько тактов накопилось с прошлого кадра</text></g>
+<path d="M480 181V201m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="210" width="912" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="247" class="head">Session.step()</text><text x="480" y="278">Если симуляция запущена, передать ядру до четырёх тактов за кадр</text></g>
+<path d="M480 309V329m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="338" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="375" class="head">Simulation</text><text x="480" y="406">Выполнить такты по порядку и сохранить новое состояние</text></g>
+<path d="M480 433V445M168 445H792" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M168 445V464m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M480 445V464m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M792 445V464m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="472" width="288" height="116" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="168" y="509.5" class="head">snapshot()</text><text x="168" y="540.5">Люди, опасности,</text><text x="168" y="565.5">счётчики и время</text></g>
+<g><rect x="336" y="472" width="288" height="116" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="509.5" class="head">inspect()</text><text x="480" y="540.5">Память, цель и путь</text><text x="480" y="565.5">выбранного агента</text></g>
+<g><rect x="648" y="472" width="288" height="116" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="792" y="509.5" class="head">layers()</text><text x="792" y="540.5">Данные по клеткам</text><text x="792" y="565.5">выбранного этажа</text></g>
+<path d="M168 604H792" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M168 593V604" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M480 593V604" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M792 593V604" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M480 604V624m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="632" width="912" height="90" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="480" y="669" class="head">refreshView()</text><text x="480" y="700">Обновить позиции людей, показатели прогона и включённые слои</text></g>
+<path d="M480 731V753m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="762" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="799" class="head">scene.draw()</text><text x="480" y="830">Нарисовать кадр с промежуточными положениями людей между снимками</text></g>
+</svg>

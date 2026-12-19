@@ -25,6 +25,8 @@ Status Movement::advanceTransit(Agent& agent) {
     return completeTransit(agent, transit.target);
 }
 
+// Пока агент шёл, цель могла загореться. Снимаем только резерв назначения,
+// исходная клетка всё это время оставалась за агентом.
 Status Movement::cancelTransit(Agent& agent, VertexId target) {
     const auto& destination = building.cell(target);
     if (building.tile(agent.motion.at) == Tile::Stair && destination.tile == Tile::Flight)
@@ -44,6 +46,7 @@ Status Movement::completeTransit(Agent& agent, VertexId target) {
     if (source.tile == Tile::Flight && building.cell(to).tile == Tile::Stair) {
         auto& flow = world.passages[int(source.passage)].flow;
         flow += flow > 0 ? -1 : 1;
+        // Выйти с марша можно и через тот же порог. Этаж меняется лишь при выходе с другой стороны.
         if (motion.stairEntry.Fits(building.graph().VertexCount()) && motion.stairEntry != target)
             agent.knowledge.level.crossed(motion.stairDirection);
         motion.stairEntry = VertexId(-1);
@@ -63,6 +66,8 @@ Status Movement::recordArrival(Agent& agent, Tile source, Tile destination) {
     const auto target = motion.at;
     auto& wayfinding = agent.navigation;
     const unsigned slot = wayfinding.steps % 4;
+    // Возвращение через два или четыре шага видно без анализа всего пути.
+    // Временно пропускаем повторный осмотр этой точки, чтобы выйти из цикла.
     const bool shortCycle = (wayfinding.steps >= 2 && wayfinding.recent[(wayfinding.steps - 2) % 4] == target) ||
                             (wayfinding.steps >= 4 && wayfinding.recent[slot] == target);
     if (shortCycle) {
@@ -107,6 +112,7 @@ void Movement::startTransit(Agent& agent, VertexId target, bool pushed) {
         agent.motion.stairEntry = agent.motion.at;
         agent.motion.stairDirection = stairDirection(building.cell(to));
     }
+    // Занимаем цель сразу, иначе в этом же такте её сможет получить следующий участник очереди.
     world.cells[target.Index()].occupant = agent.id;
 
     auto& route = agent.navigation;
@@ -142,6 +148,8 @@ bool Movement::reserveStairEntry(VertexId from, VertexId target) {
     const auto& destination = building.cell(point);
     if (destination.tile == Tile::Stair && source != Tile::Flight) {
         const int flow = world.passages[int(destination.passage)].flow;
+        // Оставляем встречной группе свободный выход с марша. Новичок не должен занять
+        // порог, через который группа как раз пытается выйти.
         const bool upperLanding = point.floor > building.lowerFloor(destination.passage);
         return upperLanding ? flow <= 0 : flow >= 0;
     }
@@ -149,7 +157,8 @@ bool Movement::reserveStairEntry(VertexId from, VertexId target) {
 
     auto& passage = world.passages[int(destination.passage)];
     const int direction = stairDirection(destination);
-    // Встречная заявка закрывает вход новым попутчикам до выхода группы.
+    // Когда с другого конца тоже ждут, на время приостанавливаем приток людей.
+    // Как только марш опустеет, первому вошедшему можно задать новое направление.
     const bool oppositeFlow = direction * passage.flow < 0;
     if (oppositeFlow) passage.drainUntil = clock + 150;
     if (passage.flow && (oppositeFlow || clock < passage.drainUntil)) return false;
@@ -222,6 +231,8 @@ Status Movement::handleOccupiedCell(Agent& agent, VertexId target, Agent& occupa
         if (from == Tile::Flight && target != agent.motion.previous)
             if (auto step = avoidTemporarily(agent, target, clock); !step) return step;
     }
+    // Разносим попытки уступить или вытеснить по разным тактам, чтобы вся очередь
+    // не начинала манёвр одновременно.
     const int turn = clock + int(agent.id);
     const int blocked = agent.motion.blockedTicks;
     // Порог можно освободить шагом в коридор. На самом марше движение только вдоль пролёта.
@@ -239,6 +250,8 @@ Status Movement::handleOccupiedCell(Agent& agent, VertexId target, Agent& occupa
         auto escape = findSideStep(occupant);
         if (!escape) return std::unexpected(escape.error());
         if (*escape) {
+            // Даже при успешном толчке соседу нужно время на шаг в сторону.
+            // Тот, кто толкнул, пока остаётся на месте.
             startTransit(occupant, **escape, true);
             ++stats.pushes;
         }
@@ -252,6 +265,7 @@ Status Movement::resolveIntent(const Intent& intent) {
     if (agent.moving()) return {}; // В этом такте его уже вытеснили.
 
     const auto& cell = world.cells[intent.target.Index()];
+    // Маршрут строился по памяти агента. Здесь сверяем его с реальной обстановкой.
     if (impassable(cell)) {
         if (auto result = agent.knowledge.block(intent.target, clock); !result) return result;
         agent.navigation.invalidate(clock);

@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="834" viewBox="0 0 960 834" role="img" aria-labelledby="title description" xml:lang="ru">
+<title id="title">Почему агент выбирает обход</title>
+<desc id="description">Два ряда по пять клеток. Без дыма агент идёт по верхнему ряду. При дыме уровня 2 Cognitive обходит вторую клетку через нижний ряд. Reactive сохраняет прямой маршрут.</desc>
+<style>
+text{font-family:Arial,"Liberation Sans",sans-serif;font-size:19px;fill:#55595e;text-anchor:middle}
+.title,.head{font-weight:700;fill:#151618}.title{font-size:26px}.head{font-size:23px}
+.tag,.label{font-weight:600}.tag{font-size:16px;letter-spacing:1.6px}.label{font-size:18px}.light{fill:white;font-weight:bold}
+</style>
+<rect x="1" y="1" width="958" height="832" rx="22" fill="#fcfcfc" stroke="#dedfe1" stroke-width="2"/>
+<text x="28" y="52" class="title" style="text-anchor:start">Почему агент выбирает обход</text>
+<text x="932" y="49" class="tag" style="text-anchor:end">EVAC   /   06</text>
+<path d="M28 66H932" fill="none" stroke="#e1e2e4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="24" y="82" width="912" height="264" rx="12" fill="#fff" stroke="#d9dbde" stroke-width="1.6"/>
+<text x="480" y="120" class="head">Свободный коридор</text>
+<rect x="129" y="138" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="271" y="138" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="413" y="138" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="555" y="138" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="697" y="138" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="129" y="214" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="271" y="214" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="413" y="214" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="555" y="214" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="697" y="214" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<circle cx="196" cy="172" r="21" fill="#26282c"/>
+<path transform="translate(196 172) rotate(0)" d="M22 0H130m-7 -7 7 7 -7 7" fill="none" stroke="#26282c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="338" cy="172" r="6" fill="#26282c"/>
+<path transform="translate(338 172) rotate(0)" d="M9 0H130m-7 -7 7 7 -7 7" fill="none" stroke="#26282c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="480" cy="172" r="6" fill="#26282c"/>
+<path transform="translate(480 172) rotate(0)" d="M9 0H130m-7 -7 7 7 -7 7" fill="none" stroke="#26282c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="622" cy="172" r="6" fill="#26282c"/>
+<path transform="translate(622 172) rotate(0)" d="M9 0H114m-7 -7 7 7 -7 7" fill="none" stroke="#26282c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="764" cy="172" r="21" fill="#26282c"/>
+<text x="196" y="179" class="light">А</text>
+<text x="764" y="179" class="light">В</text>
+<text x="480" y="322">До выхода четыре перехода по прямой</text>
+<path d="M480 355V377m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="24" y="386" width="912" height="264" rx="12" fill="#fff" stroke="#d9dbde" stroke-width="1.6"/>
+<text x="480" y="424" class="head">Агент заметил дым</text>
+<rect x="129" y="442" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="271" y="442" width="134" height="68" rx="9" fill="#dedfe1"/>
+<rect x="413" y="442" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="555" y="442" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="697" y="442" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="129" y="518" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="271" y="518" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="413" y="518" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="555" y="518" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<rect x="697" y="518" width="134" height="68" rx="9" fill="#f3f4f4"/>
+<circle cx="196" cy="476" r="21" fill="#26282c"/>
+<path transform="translate(196 476) rotate(90)" d="M22 0H64m-7 -7 7 7 -7 7" fill="none" stroke="#26282c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="196" cy="552" r="6" fill="#26282c"/>
+<path transform="translate(196 552) rotate(0)" d="M9 0H130m-7 -7 7 7 -7 7" fill="none" stroke="#26282c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="338" cy="552" r="6" fill="#26282c"/>
+<path transform="translate(338 552) rotate(0)" d="M9 0H130m-7 -7 7 7 -7 7" fill="none" stroke="#26282c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="480" cy="552" r="6" fill="#26282c"/>
+<path transform="translate(480 552) rotate(-90)" d="M9 0H64m-7 -7 7 7 -7 7" fill="none" stroke="#26282c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="480" cy="476" r="6" fill="#26282c"/>
+<path transform="translate(480 476) rotate(0)" d="M9 0H130m-7 -7 7 7 -7 7" fill="none" stroke="#26282c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="622" cy="476" r="6" fill="#26282c"/>
+<path transform="translate(622 476) rotate(0)" d="M9 0H114m-7 -7 7 7 -7 7" fill="none" stroke="#26282c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="764" cy="476" r="21" fill="#26282c"/>
+<text x="196" y="483" class="light">А</text>
+<text x="764" y="483" class="light">В</text>
+<text x="338" y="483" class="label">Дым</text>
+<text x="480" y="626">Обход через нижний ряд занимает шесть переходов</text>
+<path d="M480 655V667M246 667H714" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M246 667V686m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M714 667V686m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="694" width="444" height="116" rx="12" fill="#f0f1f2"/><text x="246" y="731.5" class="head">Cognitive</text><text x="246" y="762.5">Обход стоит 30 баллов, прямой путь</text><text x="246" y="787.5">с учётом дыма стоит 68.</text></g>
+<g><rect x="492" y="694" width="444" height="116" rx="12" fill="#f0f1f2"/><text x="714" y="731.5" class="head">Reactive</text><text x="714" y="762.5">Сохраняет прямой путь.</text><text x="714" y="787.5">Клетка с дымом остаётся проходимой.</text></g>
+</svg>

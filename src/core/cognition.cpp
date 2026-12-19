@@ -5,6 +5,8 @@ int BranchMemory::size() const { return used; }
 int BranchMemory::bytes() const { return slots.GetSize() * sizeof(Branch); }
 
 int BranchMemory::locate(const DynamicArray<Branch>& table, Sector key) {
+    // Размер таблицы всегда равен степени двойки, поэтому для перехода по кругу
+    // хватает битовой маски. Записи не удаляем, и первое пустое место завершает поиск.
     const unsigned mask = table.GetSize() - 1;
     unsigned i = (unsigned(key.at.Index()) * 2654435761u + unsigned(key.direction)) & mask;
     while (table[i].key.at != VertexId(-1) && table[i].key != key) i = (i + 1) & mask;
@@ -44,6 +46,8 @@ Status Cognition::arrive(const Knowledge& k, VertexId from, VertexId at, unsigne
     steps = moved;
     if (history.IsEmpty())
         if (auto s = history.Resize(historyLimit); !s) return s;
+    // Возврат по коридору сам по себе нормален. Цикл возникает, когда агент снова
+    // идёт по тому же ребру в ту же сторону и с тех пор ничего не узнал.
     if (!displaced && intent.kind != Goal::Exit) {
         for (int d = 1; d <= std::min(count, historyLimit); ++d) {
             const auto& previous = history[(count - d) % historyLimit];
@@ -72,6 +76,7 @@ void Cognition::finish(Outcome result, const Knowledge& k, int tick) {
     if (intent.kind == Goal::None) return;
     outcome = result;
     if (auto* b = branches.find(intent.key)) {
+        // Засчитываем всё, что удалось узнать по дороге, даже если до самой цели не дошли.
         b->gained += k.revision - intent.startRevision;
         b->revision = k.localRevision(b->key.at);
         b->sight = k.sight;

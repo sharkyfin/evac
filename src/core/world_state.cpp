@@ -11,6 +11,7 @@ Status WorldState::initialize(const Building& b) {
 Status WorldState::touch(VertexId v) {
     if (!v.Fits(cells.GetSize())) return Fail(ErrorCode::OutOfRange, "Неизвестная клетка.");
     auto& cell = cells[v.Index()];
+    // Потушенная клетка остаётся в списке. При чтении берём её текущее состояние.
     if (cell.listed) return {};
     if (auto added = affected.Append(v); !added) return added;
     cell.listed = true;

@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <cmath>
 
+// Для одного обзора заранее вычисляем косинус половины угла. Восемь направлений
+// взгляда позволяют заглянуть в боковой проход на ходу.
 struct Vision {
     int heading, radius;
     double cone;
@@ -9,6 +11,7 @@ struct Vision {
 constexpr int gazeX[]{1, 1, 0, -1, -1, -1, 0, 1};
 constexpr int gazeY[]{0, 1, 1, 1, 0, -1, -1, -1};
 static constexpr int rangeInCells(int metres) { return metres * 10 / horizontalLength; }
+// Стекло преграждает путь, но пропускает взгляд. Для луча и для шага нужны разные проверки.
 static bool opticallyOpaque(Tile tile) {
     return tile == Tile::Wall || tile == Tile::Void || tile == Tile::Lift ||
            tile == Tile::Shaft || tile == Tile::Cabinet;
@@ -44,6 +47,7 @@ static bool clearSightLine(const Building& building, const Conditions& world, Po
         if (opaque(from.x, from.y)) return false;
         const auto& cell = floor[from.y * stride + from.x];
         if (!solid(cell.tile)) {
+            // Несколько клеток слабого дыма подряд могут скрыть цель так же, как одна густая завеса.
             smokeDepth += world[cell.vertex.Index()].smoke;
             if (smokeDepth >= 9) return false;
         }
@@ -86,7 +90,8 @@ Status initializeKnowledge(const Building& b, Agent& a) {
     if (auto learned = knowledge.learnCell(a.motion.at); !learned) return learned;
     return knowledge.visit(a.motion.at, 0);
 }
-// Радиус обнаружения ограничивает кандидатов до распознавания назначения.
+// Дальность распознавания зависит от агента и условий у цели. Сравниваем квадраты
+// расстояний в дециметрах с учётом того, что коэффициент задан в процентах.
 struct Recognition {
     int squaredDistance;
     int factor;
@@ -121,6 +126,8 @@ static Status readLocalFeatures(const Building& b, Agent& agent, Point eye, Poin
     bool recognized = cell.tile == Tile::Pad && !dark && condition.smoke < 2 && sight.within(18);
     if (cell.landmark >= 0) {
         const auto& sign = b.landmarks()[cell.landmark];
+        // Сначала проверяем, видна ли лицевая сторона. Слишком далёкая надпись
+        // оставляет на карте повод подойти ближе, но пока не выдаёт номер этажа.
         if (noticesSign(sign, eye, condition, dark)) {
             const bool exit = sign.kind == LandmarkKind::Exit;
             if (sight.within(exit ? 18 : 7)) {
@@ -214,7 +221,8 @@ Status observe(const Building& b, const Conditions& world, Agent& a,
     k.lastObservationTick = tick;
     const int gaze = a.motion.gaze < 0 ? a.motion.heading * 2 : a.motion.gaze;
     const Vision vision{gaze, radius, std::cos(fov * .00872664626)};
-    // Осмотр направлений проверяет и соседей на один шаг за границей обзора.
+    // При проверке соседних направлений одна точка может встретиться несколько раз.
+    // Сохраняем видимость до конца обзора и оставляем по краям запас в одну клетку.
     constexpr int maxDiameter = 2 * rangeInCells(maximumVision) + 3;
     const int margin = extent + 1, diameter = 2 * margin + 1;
     int8_t sample[maxDiameter * maxDiameter];
@@ -224,6 +232,8 @@ Status observe(const Building& b, const Conditions& world, Agent& a,
         if (cached < 0) cached = visibleOnFloor(b, world, center, p, vision, &k.sightChecks);
         return cached != 0;
     };
+    // Сначала отмечаем все увиденные клетки и только потом связываем их рёбрами.
+    // Иначе знакомство с проходом зависело бы от порядка обхода строк.
     if (auto result = recordVisibleCells(b, world, a, center, extent, tick, dark, withinView); !result)
         return result;
     if (k.knowsPlan()) return {};

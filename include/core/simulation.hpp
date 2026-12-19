@@ -3,6 +3,8 @@
 #include "core/navigation.hpp"
 #include "core/scenario.hpp"
 
+// Один прогон сценария со своими часами, людьми и событиями. Такт длится 0,1 с
+// модельного времени независимо от частоты кадров и скорости воспроизведения.
 class Simulation {
     Building building;
     Config config;
@@ -31,15 +33,19 @@ class Simulation {
     Simulation(const Building& b, Config c);
 
 public:
-    // Прогон владеет дескриптором общей неизменяемой топологии.
+    // Здание можно разделять между прогонами. Для каждого заново создаём память агентов и очередь событий.
     [[nodiscard]] static Result<Simulation> create(const Scenario&);
     [[nodiscard]] static Result<Simulation> create(const Building&, Config);
+    // Выполняет один такт. После ошибки сохраняет её и больше не меняет состояние прогона.
     [[nodiscard]] Status step();
+    // Учёт по клеткам начинается с момента включения, прошлые посещения не восстанавливаются.
     [[nodiscard]] Status enableTelemetry();
+    // Переключает инспектор на одного агента. Значение −1 отключает сбор его следа.
     [[nodiscard]] Status watchAgent(int id);
     const DynamicArray<CellTelemetry>& cellTelemetry() const;
     const AgentTrace& agentTrace() const;
     int telemetrySince() const;
+    // Добавляет событие в этот прогон. Отказ из-за неверных параметров не останавливает симуляцию.
     [[nodiscard]] Status schedule(Event);
     [[nodiscard]] const Status& status() const;
     bool finished() const;

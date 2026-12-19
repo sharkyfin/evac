@@ -14,7 +14,7 @@ static int walkingGaze(const Agent& agent, bool evacuating, unsigned seed, int t
     const auto& route = agent.navigation;
     const int forward = motion.heading * 2;
     const auto here = agent.knowledge.recall(motion.at);
-    // At 45° the next cell stays in view while the agent checks a side passage.
+    // Повернув взгляд на 45°, агент видит и боковой проход, и клетку прямо перед собой.
     if (evacuating && here.circulation() && agent.traits.angle >= 90) {
         const auto unseen = here.unseenDirections();
         const bool right = unseen & (1u << ((motion.heading + 1) % 4));
@@ -35,6 +35,7 @@ static void turnToInspect(Agent& agent, int tick) {
     auto& knowledge = agent.knowledge;
     const auto unseen = knowledge.recall(motion.at).unseenDirections();
     ++route.scans;
+    // Даже если дым мешает проверить все стороны, агент не должен бесконечно крутиться на месте.
     if (unseen && route.scans <= 4) {
         motion.gaze = 2 * std::countr_zero(unseen);
         return;
@@ -105,6 +106,8 @@ Status Simulation::watchAgent(int id) {
 
     const auto& agent = people[id];
     const auto& route = agent.navigation;
+    // Показываем след сразу после выбора агента. До включения инспектора доступны
+    // лишь последние шаги из короткой памяти маршрута.
     const unsigned capacity = std::size(route.recent);
     if (route.steps == 1) observedAgent.visit(agent.motion.previous);
     for (unsigned remaining = std::min(route.steps, capacity); remaining; --remaining)
@@ -132,6 +135,8 @@ Status Simulation::raiseAlarm() {
     for (int i = 0; i < people.GetSize(); ++i) {
         people[i].navigation.clear();
         auto& agent = people[i];
+        // Кто уже идёт, закончит начатый шаг. Остальные реагируют с разной задержкой,
+        // чтобы вся группа не стартовала в один такт.
         const auto reaction = deterministicRoll(config.seed ^ 0x7aff1e0u, 0, i) % reactionTicks;
         agent.motion.readyAt = clock + (agent.moving() ? 0 : int(reaction));
         agent.navigation.nextGoalSearch = clock;
@@ -155,6 +160,8 @@ Status Simulation::departHelicopter() {
         if (agent.state == State::AtPad && !impassable(world.cells[agent.motion.at.Index()]))
             if (auto added = queue.Append(&agent); !added) return added;
     }
+    // На посадку первыми идут те, кто раньше пришёл на площадку. Номер агента решает
+    // только при одновременном прибытии.
     queue.Sort([](const Agent* left, const Agent* right) {
         if (left->motion.padArrivalTick != right->motion.padArrivalTick)
             return left->motion.padArrivalTick < right->motion.padArrivalTick;
@@ -210,6 +217,8 @@ void Simulation::serviceExit(Agent& agent) {
         }
     }
     if (agent.state == State::AtPad) {
+        // После долгого ожидания или закрытия площадки даём агенту один период между
+        // рейсами на поиск другого пути, иначе он сразу встанет в ту же очередь.
         agent.motion.padRetryAfter = clock + flightPeriod;
         agent.navigation.clear();
         agent.state = State::Waiting;
@@ -236,6 +245,8 @@ Status Simulation::observeBeforeStep(Agent& agent) {
     auto& motion = agent.motion;
     const bool arrived = knowledge.visitedAt(motion.at) == clock;
     auto& glance = agent.navigation.glance;
+    // После шага или взгляда в сторону нужен свежий обзор. На месте можно реже
+    // проверять те же лучи, даже если агент каждый такт пытается пройти.
     if (!arrived && !glance && clock - knowledge.lastObservationTick < 3) return {};
     if ((arrived || glance) && !knowledge.knowsPlan())
         motion.gaze = walkingGaze(agent, arrived && world.alarm, config.seed, clock);
@@ -266,6 +277,8 @@ Status Simulation::collectIntent(Agent& agent) {
 
     if (!agent.knowledge.passable(*target, clock))
         return Fail(ErrorCode::InvalidState, "Неизвестная или недоступная цель.");
+    // С каждым тактом ожидания растёт шанс пройти раньше более напористого соседа.
+    // Жребий занимает младший байт и не может перевесить разницу в приоритете.
     const auto waitingPriority = uint32_t(std::min(1000, motion.blockedTicks) * 4 + agent.traits.selfishness);
     const auto tieBreak = deterministicRoll(config.seed, clock, int(agent.id)) % 256;
     return intents.Append({agent.id, *target, waitingPriority * 256 + tieBreak});
@@ -284,6 +297,8 @@ void Simulation::recordWaitingTime() {
 
 Status Simulation::tickOnce() {
     if (finished()) return {};
+    // События происходят до завершения шагов. Если вертолёт улетает в этот такт,
+    // агент, который только заканчивает шаг на площадку, уже не успеет на рейс.
     while (auto event = events.takeDue(clock))
         if (auto result = applyEvent(*event); !result) return result;
     Movement movement{building, config, world, people, stats, clock, telemetry.IsEmpty() ? nullptr : &telemetry[0]};
@@ -292,6 +307,8 @@ Status Simulation::tickOnce() {
     if (search.trace.agent >= 0) search.trace.visit(people[search.trace.agent].motion.at);
     // Все выходы освобождаются до того, как агенты увидят занятость.
     for (int i = 0; i < people.GetSize(); ++i) serviceExit(people[i]);
+    // Сначала собираем все заявки по одной картине занятости. Если сразу раздавать
+    // места, результат наблюдения зависел бы от индекса агента в массиве.
     intents.Reset();
     for (int i = 0; i < people.GetSize(); ++i)
         if (auto s = collectIntent(people[i]); !s) return s;

@@ -36,6 +36,7 @@ void NavigationState::clear() {
     plannedReason = Reason::Routine;
 }
 
+// После сброса разрешаем новый поиск уже на этом такте. Обычная очистка пути сохраняет сроки.
 void NavigationState::invalidate(int tick) {
     replannedAt = nextGoalSearch = tick;
     clear();
@@ -58,7 +59,8 @@ std::optional<VertexId> Agent::destination() const {
 }
 
 Status NavigationState::followStep(VertexId from, VertexId to, EdgeId edge, Reason why) {
-    // Оба резерва проверяются до изменения формы текущего пути.
+    // Сначала обеспечиваем место для обеих вершин. Если расширить массив рёбер не удастся,
+    // старый путь всё ещё будет содержать согласованные списки вершин и рёбер.
     if (auto reserved = route.vertices.Reserve(2); !reserved) return reserved;
     if (auto sized = route.edges.Resize(1); !sized) return sized;
     if (auto sized = route.vertices.Resize(2); !sized) return sized;

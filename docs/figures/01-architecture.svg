@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="770" viewBox="0 0 960 770" role="img" aria-labelledby="title description" xml:lang="ru">
+<title id="title">Устройство проекта</title>
+<desc id="description">Два интерфейса запускают одно ядро симуляции. Модель и навигация используют общие структуры данных и алгоритмы.</desc>
+<style>
+text{font-family:Arial,"Liberation Sans",sans-serif;font-size:19px;fill:#55595e;text-anchor:middle}
+.title,.head{font-weight:700;fill:#151618}.title{font-size:26px}.head{font-size:23px}
+.tag,.label{font-weight:600}.tag{font-size:16px;letter-spacing:1.6px}.label{font-size:18px}
+</style>
+<rect x="1" y="1" width="958" height="768" rx="22" fill="#fcfcfc" stroke="#dedfe1" stroke-width="2"/>
+<text x="28" y="52" class="title" style="text-anchor:start">Устройство проекта</text>
+<text x="932" y="49" class="tag" style="text-anchor:end">EVAC   /   01</text>
+<path d="M28 66H932" fill="none" stroke="#e1e2e4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="82" width="444" height="88" rx="12" fill="#f0f1f2"/><text x="246" y="118" class="head">Браузер</text><text x="246" y="149">web/main.js и web/scenery.js</text></g>
+<g><rect x="492" y="82" width="444" height="88" rx="12" fill="#f0f1f2"/><text x="714" y="118" class="head">Терминал</text><text x="714" y="149">src/app/main.cpp</text></g>
+<path d="M246 179V201m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M714 179V201m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="210" width="444" height="94" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="246" y="249" class="head">Session</text><text x="246" y="280">Передаёт команды через WebAssembly</text></g>
+<g><rect x="492" y="210" width="444" height="94" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="714" y="249" class="head">runExperiment()</text><text x="714" y="280">Выполняет прогон и формирует CSV</text></g>
+<path d="M246 320H714" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M246 309V320" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M714 309V320" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M480 320V342m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="350" width="912" height="90" rx="12" fill="#f0f1f2"/><text x="480" y="387" class="head">Simulation</text><text x="480" y="418">Ведёт один прогон по заданному сценарию и управляет временем</text></g>
+<path d="M480 445V457M246 457H714" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M246 457V477m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M714 457V477m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="485" width="444" height="120" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="246" y="524.5" class="head">Здание и события</text><text x="246" y="555.5">Building хранит планировку. WorldState</text><text x="246" y="580.5">отражает состояние клеток и лестниц.</text></g>
+<g><rect x="492" y="485" width="444" height="120" rx="12" fill="#fff" stroke="#d7d9dc" stroke-width="1.6"/><text x="714" y="524.5" class="head">Агенты и движение</text><text x="714" y="555.5">Навигация предлагает шаг. Movement</text><text x="714" y="580.5">решает, кто сможет его сделать.</text></g>
+<path d="M246 621H714" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M246 610V621" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M714 610V621" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M480 621V642m-6 -6 6 6 6 -6" fill="none" stroke="#686c71" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="24" y="650" width="912" height="96" rx="12" fill="#f0f1f2"/><text x="480" y="690" class="head">Библиотека структур данных и алгоритмов</text><text x="480" y="721">Граф здания, динамические массивы, двоичная куча, Дейкстра и обход в ширину</text></g>
+</svg>
